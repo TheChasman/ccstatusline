@@ -52,7 +52,7 @@ function conflictListing(count: number): string {
         `100644 hash 1\tconflict-${index}`,
         `100644 hash 2\tconflict-${index}`,
         `100644 hash 3\tconflict-${index}`
-    ].join('\n')).join('\n');
+    ].join('\0') + '\0').join('');
 }
 
 function mockConflictCount(count: number): MockGitCommandRunner {
@@ -149,6 +149,17 @@ describe('GitConflictsWidget', () => {
 
     it('renders the conflict count without a space', () => {
         expect(render({ gitCommandRunner: mockConflictCount(2) })).toBe('⚠2');
+    });
+
+    it('counts filenames with repeated spaces separately', () => {
+        const gitCommandRunner = createGitCommandRunner();
+        gitCommandRunner.mockReturnValueOnce('true\n');
+        gitCommandRunner.mockReturnValueOnce(
+            ['a b.txt', 'a  b.txt'].flatMap(filename => [1, 2, 3].map(stage => `100644 hash ${stage}\t${filename}\0`)).join('')
+        );
+
+        expect(render({ gitCommandRunner })).toBe('⚠2');
+        expect(gitCommandRunner.calls[1]?.[0]).toBe('git ls-files --unmerged -z');
     });
 
     it('renders raw conflicts as a numeric count', () => {

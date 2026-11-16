@@ -1,17 +1,25 @@
 import type { RenderContext } from '../types/RenderContext';
 import type { Settings } from '../types/Settings';
 import type {
+    CustomKeybind,
     DynamicColors,
     HideableState,
     Widget,
     WidgetEditorDisplay,
+    WidgetEditorProps,
     WidgetItem
 } from '../types/Widget';
 import { getForkStatus } from '../utils/git-remote';
 import { getTrafficLightColor } from '../utils/traffic-light';
 
 import { isHidden } from './shared/hideable';
+import {
+    getSymbol,
+    getSymbolKeybind,
+    renderSymbolOverrideEditor
+} from './shared/symbol-override';
 
+const DEFAULT_SYMBOL = '⑂';
 const NOT_FORK_HIDEABLE_STATE: HideableState = { key: 'not-fork', label: 'when repo is not a fork' };
 
 export class GitIsForkWidget implements Widget {
@@ -28,21 +36,33 @@ export class GitIsForkWidget implements Widget {
         return [NOT_FORK_HIDEABLE_STATE];
     }
 
+    getCustomKeybinds(): CustomKeybind[] {
+        return [getSymbolKeybind()];
+    }
+
+    renderEditor(props: WidgetEditorProps) {
+        return renderSymbolOverrideEditor(props, DEFAULT_SYMBOL);
+    }
+
     render(item: WidgetItem, context: RenderContext, _settings: Settings): string | null {
+        const symbol = getSymbol(item, DEFAULT_SYMBOL);
+
         if (context.isPreview) {
-            return item.rawValue ? 'true' : 'Frk: true';
+            return item.rawValue ? 'true' : symbol;
         }
 
         const forkStatus = getForkStatus(context);
-        const isFork = forkStatus.isFork;
 
-        if (!isFork && isHidden(item, NOT_FORK_HIDEABLE_STATE.key)) {
+        if (forkStatus.isFork) {
+            return item.rawValue ? 'true' : symbol;
+        }
+
+        // Not a fork
+        if (isHidden(item, NOT_FORK_HIDEABLE_STATE.key)) {
             return null;
         }
 
-        const valueText = isFork ? 'true' : 'false';
-
-        return item.rawValue ? valueText : `Frk: ${valueText}`;
+        return item.rawValue ? 'false' : 'Frk: false';
     }
 
     getDynamicColors(

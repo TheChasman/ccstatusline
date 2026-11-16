@@ -11,6 +11,8 @@ import { DEFAULT_SETTINGS } from '../../types/Settings';
 import type { WidgetItem } from '../../types/Widget';
 import { getVisibleText } from '../../utils/ansi';
 import { ContextBarWidget } from '../ContextBar';
+import { ContextLengthWidget } from '../ContextLength';
+import { ContextWindowWidget } from '../ContextWindow';
 
 const widget = new ContextBarWidget();
 const item: WidgetItem = { id: 'ctx', type: 'context-bar' };
@@ -205,9 +207,10 @@ describe('ContextBarWidget', () => {
         const third = widget.handleEditorAction('toggle-progress', second ?? item);
         const fourth = widget.handleEditorAction('toggle-progress', third ?? item);
         const fifth = widget.handleEditorAction('toggle-progress', fourth ?? item);
+        const sixth = widget.handleEditorAction('toggle-progress', fifth ?? item);
 
-        expect([first, second, third, fourth, fifth].map(next => next?.metadata?.display))
-            .toEqual(['progress', 'rail-only', 'slider', 'slider-only', 'progress-short']);
+        expect([first, second, third, fourth, fifth, sixth].map(next => next?.metadata?.display))
+            .toEqual(['progress', 'rail-only', 'slider', 'slider-only', 'line', 'progress-short']);
         expect(getVisibleText(widget.render({ ...item, numberFormat: { decimals: 2 } }, { isPreview: true }, DEFAULT_SETTINGS) ?? ''))
             .toMatch(/^Ctxt: ┃.{25}┃ 50\.00k\/200\.00k \(25\.00%\)$/u);
     });
@@ -218,5 +221,42 @@ describe('ContextBarWidget', () => {
             label: 'alert (l)evels',
             action: 'edit-alert-levels'
         });
+    });
+
+    it('renders a thin line bar in line mode', () => {
+        const context: RenderContext = {
+            data: {
+                context_window: {
+                    context_window_size: 200000,
+                    current_usage: {
+                        input_tokens: 20000,
+                        output_tokens: 10000,
+                        cache_creation_input_tokens: 5000,
+                        cache_read_input_tokens: 5000
+                    }
+                }
+            }
+        };
+        const line: WidgetItem = { ...item, metadata: { display: 'line' } };
+
+        expect(widget.render(line, context, DEFAULT_SETTINGS)).toBe(`Context: ${'━'.repeat(2)}${'─'.repeat(14)} 30k/200k (15%)`);
+        expect(widget.getEditorDisplay(line).modifierText).toBe('(line bar)');
+        expect(widget.preservesRenderedColors(line)).toBe(false);
+        expect(widget.getDynamicColors(line, context, DEFAULT_SETTINGS)).toBeNull();
+    });
+
+    it('formats context preview samples with the selected styles', () => {
+        const context: RenderContext = { isPreview: true };
+
+        expect(new ContextLengthWidget().render({
+            id: 'length',
+            type: 'context-length',
+            numberFormat: { style: 'whole' }
+        }, context, DEFAULT_SETTINGS)).toBe('Ctx: 19k');
+        expect(new ContextWindowWidget().render({
+            id: 'window',
+            type: 'context-window',
+            numberFormat: { decimals: 2 }
+        }, context, DEFAULT_SETTINGS)).toBe('Win: 200.00k');
     });
 });

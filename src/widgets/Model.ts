@@ -12,18 +12,23 @@ import {
 } from '../utils/model-multipliers';
 import { getTrafficLightColor } from '../utils/traffic-light';
 
+import { formatRawOrLabeledValue } from './shared/raw-or-labeled';
+
+const LABEL = 'Mdl: ';
+
 export class ModelWidget implements Widget {
     getDefaultColor(): string { return 'cyan'; }
     getDescription(): string { return 'Displays the model name, coloured by published cost multiplier when known'; }
     getDisplayName(): string { return 'Model'; }
     getCategory(): string { return 'Core'; }
+    getLabelPrefix(): string { return LABEL; }
     getEditorDisplay(item: WidgetItem): WidgetEditorDisplay {
         return { displayText: this.getDisplayName() };
     }
 
     render(item: WidgetItem, context: RenderContext, settings: Settings): string | null {
         if (context.isPreview) {
-            return item.rawValue ? 'Claude' : 'Mdl: Claude';
+            return formatRawOrLabeledValue(item, this.getLabelPrefix(), 'Claude');
         }
 
         const model = context.data?.model;
@@ -33,7 +38,7 @@ export class ModelWidget implements Widget {
 
         if (modelDisplayName) {
             const shortName = modelDisplayName.replace(/\s*\(.*\)$/, '');
-            return item.rawValue ? shortName : `Mdl: ${shortName}`;
+            return formatRawOrLabeledValue(item, this.getLabelPrefix(), shortName);
         }
         return null;
     }

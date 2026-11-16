@@ -1,5 +1,4 @@
-import { execFileSync } from 'child_process';
-import * as childProcess from 'child_process';
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
@@ -10,6 +9,14 @@ import type {
     GitCommandRunner,
     RenderContext
 } from '../types/RenderContext';
+
+import { resolveExecutable } from './executable-path';
+import {
+    GIT_HARDENING_ARGS,
+    getFilterOverrideArgs,
+    parseFilterConfig,
+    type FilterConfigEntry
+} from './git-hardening';
 
 export interface GitChangeCounts {
     insertions: number;
@@ -50,17 +57,33 @@ const GIT_CACHE_SCHEMA_VERSION = 1 as const;
 // and the widget renders empty instead.
 const GIT_COMMAND_TIMEOUT_MS = 5_000;
 
-// In-process cache keeps cwd in the key; the persistent cache stores cwd once
-// at the file level and keys entries by command.
+// In-process cache keeps cwd in the key; the persistent cache uses one file
+// per (repo, cwd) pair, stores cwd once at the file level and keys entries by
+// command. Per-cwd files matter because some outputs are cwd-scoped (e.g.
+// `ls-files --unmerged`) and because sessions in the same repo at different
+// cwds (root vs a subdirectory) would otherwise evict each other every render.
 const gitCommandCache = new Map<string, GitCacheEntry>();
+let injectedGitCommandCaches = new WeakMap<GitCommandRunner, Map<string, GitCacheEntry>>();
+const filterOverrideCache = new Map<string, string[] | null>();
+
+// Commands that re-read work tree files, and so can run filter drivers, with the
+// options that keep them from running external diff tools or recursing into
+// submodules, whose own config isn't checked
+const WORK_TREE_COMMAND_ARGS = new Map<string, string[]>([
+    ['status', ['--ignore-submodules=dirty']],
+    ['diff', ['--no-ext-diff', '--no-textconv', '--ignore-submodules=dirty']]
+]);
+
+// `git config --get-regexp` exits with 1 when nothing matches
+const GIT_CONFIG_NO_MATCH_STATUS = 1;
 
 function getCacheDir(): string {
     return path.join(os.homedir(), '.cache', 'ccstatusline');
 }
 
-function getCachePath(gitDir: string): string {
+function getCachePath(gitDir: string, cwd: string): string {
     const repoHash = createHash('sha256')
-        .update(gitDir)
+        .update(`${gitDir}\0${cwd}`)
         .digest('hex')
         .slice(0, 16);
 
@@ -90,7 +113,10 @@ function normalizeDirectory(candidate: string): string | null {
 function readGitDirFile(gitFilePath: string): string | null {
     try {
         const content = fs.readFileSync(gitFilePath, 'utf-8').trim();
-        const match = /^gitdir:\s*(.+)$/i.exec(content);
+        // The path starts at a non-space. With `.+`, a long run of whitespace
+        // could be split between `\s*` and the path at every position, each
+        // split rescanning the rest of the line.
+        const match = /^gitdir:\s*(\S.*)$/i.exec(content);
         if (!match?.[1]) {
             return null;
         }
@@ -127,6 +153,133 @@ function discoverGitDir(startDir: string): string | null {
     }
 }
 
+// The directory holding the .git entry that git would find from startDir
+function findWorkTreeRoot(startDir: string): string | null {
+    let current = startDir;
+
+    for (;;) {
+        if (fs.existsSync(path.join(current, '.git'))) {
+            return current;
+        }
+
+        const parent = path.dirname(current);
+        if (parent === current) {
+            return null;
+        }
+        current = parent;
+    }
+}
+
+function readTextFile(filePath: string): string {
+    try {
+        return fs.readFileSync(filePath, 'utf-8');
+    } catch {
+        return '';
+    }
+}
+
+// Whether the repository's own config files could define a filter driver,
+// directly or through an include. Reading them is far cheaper than asking git,
+// and most repositories have none.
+function mayDefineFilters(gitDir: string): boolean {
+    const commonDir = readTextFile(path.join(gitDir, 'commondir')).trim();
+    const configDirs = [gitDir, ...(commonDir ? [path.resolve(gitDir, commonDir)] : [])];
+    const configText = configDirs
+        .flatMap(dir => [path.join(dir, 'config'), path.join(dir, 'config.worktree')])
+        .map(readTextFile)
+        .join('\n');
+
+    return /filter|include/i.test(configText);
+}
+
+function gitExecOptions(cwd: string | undefined) {
+    // --no-optional-locks (or GIT_OPTIONAL_LOCKS=0) prevents read-only commands
+    // (diff, status, rev-list, ...) from racing on .git/index.lock when another
+    // git process is writing it.
+    // We use the environment variable instead of the CLI flag because older Git
+    // versions (like 2.10.1) fail with "Unknown option: --no-optional-locks".
+    // See https://git-scm.com/docs/git#Documentation/git.txt---no-optional-locks
+    return {
+        encoding: 'utf8' as const,
+        stdio: ['pipe', 'pipe', 'ignore'] as ['pipe', 'pipe', 'ignore'],
+        env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' },
+        timeout: GIT_COMMAND_TIMEOUT_MS,
+        windowsHide: true,
+        ...(cwd ? { cwd } : {})
+    };
+}
+
+// '' when nothing matches; null when git couldn't read the config
+function readFilterConfig(args: string[], cwd: string | undefined): string | null {
+    try {
+        return execFileSync(resolveExecutable('git'), [...GIT_HARDENING_ARGS, 'config', ...args, '-z', '--get-regexp', '^filter\\.'], gitExecOptions(cwd));
+    } catch (error) {
+        return (error as { status?: unknown }).status === GIT_CONFIG_NO_MATCH_STATUS ? '' : null;
+    }
+}
+
+function readRepositoryFilterConfig(cwd: string | undefined): FilterConfigEntry[] | null {
+    const scoped = readFilterConfig(['--includes', '--show-scope'], cwd);
+    if (scoped !== null) {
+        return parseFilterConfig(scoped, true);
+    }
+
+    // git before 2.26 has no --show-scope: read the repository's own files
+    // instead. --worktree is newer still; without it, --local covers them.
+    const local = readFilterConfig(['--local', '--includes'], cwd);
+    if (local === null) {
+        return null;
+    }
+    const worktree = readFilterConfig(['--worktree', '--includes'], cwd) ?? '';
+    return [...parseFilterConfig(local, false), ...parseFilterConfig(worktree, false)];
+}
+
+// The -c arguments that turn off the repository's own filter drivers for
+// commands that re-read the work tree; null when that isn't possible
+function getRepositoryFilterOverrideArgs(cwd: string | undefined): string[] | null {
+    const cacheKey = cwd ?? '';
+    const cached = filterOverrideCache.get(cacheKey);
+    if (cached !== undefined || filterOverrideCache.has(cacheKey)) {
+        return cached ?? null;
+    }
+
+    // Without a .git to read, git could only be using a bare repository found by
+    // searching upward, which safe.bareRepository refuses (git 2.38 and later)
+    const startDir = normalizeDirectory(cwd ?? process.cwd()) ?? process.cwd();
+    const gitDir = discoverGitDir(startDir);
+    let overrides: string[] | null = [];
+    if (gitDir && mayDefineFilters(gitDir)) {
+        const entries = readRepositoryFilterConfig(cwd);
+        overrides = entries === null
+            ? null
+            : getFilterOverrideArgs(entries, findWorkTreeRoot(startDir) ?? startDir);
+    }
+
+    filterOverrideCache.set(cacheKey, overrides);
+    return overrides;
+}
+
+/**
+ * Runs git as every status line call should: with fsmonitor off, no bare
+ * repository found by searching upward, and, for commands that re-read work tree
+ * files, none of the repository's own filter drivers or external diff tools.
+ * Throws when git fails, or when the repository's filters can't be turned off.
+ */
+export function execGit(args: string[], cwd: string | undefined, encoding: 'utf8' | 'latin1' = 'utf8'): string {
+    const [subcommand = '', ...rest] = args;
+    const workTreeArgs = WORK_TREE_COMMAND_ARGS.get(subcommand);
+    const filterArgs = workTreeArgs ? getRepositoryFilterOverrideArgs(cwd) : [];
+    if (filterArgs === null) {
+        throw new Error('The repository\'s filter drivers could not be turned off');
+    }
+
+    return execFileSync(
+        resolveExecutable('git'),
+        [...GIT_HARDENING_ARGS, ...filterArgs, subcommand, ...(workTreeArgs ?? []), ...rest],
+        { ...gitExecOptions(cwd), encoding }
+    );
+}
+
 function getGitRepoMetadata(cwd: string | undefined): GitRepoMetadata | null {
     if (!cwd) {
         return null;
@@ -143,10 +296,56 @@ function getGitRepoMetadata(cwd: string | undefined): GitRepoMetadata | null {
     }
 
     return {
-        cachePath: getCachePath(gitDir),
+        cachePath: getCachePath(gitDir, cwd),
         headMtimeMs: getMtimeMs(path.join(gitDir, 'HEAD')),
         indexMtimeMs: getMtimeMs(path.join(gitDir, 'index'))
     };
+}
+
+// True only when git is certain to fail with "not a git repository" in cwd,
+// so runGitArgs can skip the spawn (every command it runs needs a repo). This
+// is deliberately more conservative than discoverGitDir: it walks the
+// physical path (git discovers from getcwd() after chdir), treats any `.git`
+// entry (even a malformed gitfile) or any `HEAD` (bare repo, or cwd inside a
+// git dir) as a possible repo, and bails out when GIT_DIR / GIT_WORK_TREE /
+// GIT_COMMON_DIR could point git elsewhere. GIT_CEILING_DIRECTORIES and
+// filesystem boundaries only make git stop earlier, so walking to the root
+// is the safe direction.
+function isDefinitelyOutsideGitRepository(cwd: string): boolean {
+    if (
+        process.env.GIT_DIR !== undefined
+        || process.env.GIT_WORK_TREE !== undefined
+        || process.env.GIT_COMMON_DIR !== undefined
+    ) {
+        return false;
+    }
+
+    let current: string;
+    try {
+        current = fs.realpathSync(cwd);
+        if (!fs.statSync(current).isDirectory()) {
+            return false;
+        }
+    } catch {
+        return false;
+    }
+
+    for (;;) {
+        for (const marker of ['.git', 'HEAD']) {
+            try {
+                fs.lstatSync(path.join(current, marker));
+                return false;
+            } catch {
+                // Not present; keep looking.
+            }
+        }
+
+        const parent = path.dirname(current);
+        if (parent === current) {
+            return true;
+        }
+        current = parent;
+    }
 }
 
 function getGitCacheTtlMs(context: RenderContext): number {
@@ -299,10 +498,18 @@ function createCacheEntry(output: string | null, metadata: GitRepoMetadata | nul
     };
 }
 
+// An injected runner receives the full command line; without one, the command
+// runs through execGit so it gets the same hardening as every other git call.
 function runGitCommand(command: string, options: GitCommandOptions, runner?: GitCommandRunner): string {
-    return runner
-        ? runner(command, options)
-        : childProcess.execSync(command, options);
+    if (runner) {
+        return runner(command, options);
+    }
+
+    const args = command.trim().split(/\s+/).filter(Boolean);
+    if (args[0] === 'git') {
+        args.shift();
+    }
+    return execGit(args, options.cwd);
 }
 
 export function resolveGitCwd(context: RenderContext): string | undefined {
@@ -328,17 +535,38 @@ export function runGit(command: string, context: RenderContext): string | null {
 }
 
 export function runGitArgs(args: string[], context: RenderContext, cacheCommand?: string): string | null {
+    return runGitArgsEncoded(args, context, cacheCommand, 'utf8');
+}
+
+function runGitArgsEncoded(args: string[], context: RenderContext, cacheCommand: string | undefined, encoding: 'utf8' | 'latin1'): string | null {
     const cwd = resolveGitCwd(context);
-    const cacheToken = cacheCommand ?? args.join('\0');
+    const commandToken = cacheCommand ?? args.join('\0');
+    // Byte-preserving output must never reuse an older, lossy UTF-8 entry.
+    const cacheToken = encoding === 'utf8' ? commandToken : `${encoding}\0${commandToken}`;
     const memoryCacheKey = `${cacheToken}|${cwd ?? ''}`;
     const persistentCacheKey = cacheToken;
-    const metadata = getGitRepoMetadata(cwd);
+    const runner = context.gitCommandRunner;
+    const metadata = runner ? null : getGitRepoMetadata(cwd);
+    if (!runner && !metadata && cwd && isDefinitelyOutsideGitRepository(cwd)) {
+        // Outside any repository git would only exit 128; nothing to cache
+        // either, since there is no git dir to key a persistent entry on.
+        return null;
+    }
+
     const ttlMs = getGitCacheTtlMs(context);
     const now = Date.now();
-    const hasRunner = Boolean(context.gitCommandRunner);
+    const hasRunner = Boolean(runner);
+    let commandCache = gitCommandCache;
+    if (runner) {
+        const existing = injectedGitCommandCaches.get(runner);
+        commandCache = existing ?? new Map<string, GitCacheEntry>();
+        if (!existing) {
+            injectedGitCommandCaches.set(runner, commandCache);
+        }
+    }
 
     // Check cache first
-    const memoryEntry = gitCommandCache.get(memoryCacheKey);
+    const memoryEntry = commandCache.get(memoryCacheKey);
     if (memoryEntry && isCacheEntryFresh(memoryEntry, metadata, ttlMs, now)) {
         return memoryEntry.output;
     }
@@ -348,20 +576,13 @@ export function runGitArgs(args: string[], context: RenderContext, cacheCommand?
     if (!hasRunner) {
         const persistentEntry = readPersistentCacheEntry(metadata, persistentCacheKey, cwd, ttlMs, now);
         if (persistentEntry) {
-            gitCommandCache.set(memoryCacheKey, persistentEntry);
+            commandCache.set(memoryCacheKey, persistentEntry);
             return persistentEntry.output;
         }
     }
 
-    // --no-optional-locks (or GIT_OPTIONAL_LOCKS=0) prevents read-only commands
-    // (diff, status, rev-list, ...) from racing on .git/index.lock when another
-    // git process is writing it.
-    // We use the environment variable instead of the CLI flag because older Git
-    // versions (like 2.10.1) fail with "Unknown option: --no-optional-locks".
-    // See https://git-scm.com/docs/git#Documentation/git.txt---no-optional-locks
-
+    let result: string | null;
     try {
-        let output: string;
         if (hasRunner) {
             const options: GitCommandOptions = {
                 encoding: 'utf8',
@@ -370,33 +591,26 @@ export function runGitArgs(args: string[], context: RenderContext, cacheCommand?
                 windowsHide: true,
                 ...(cwd ? { cwd } : {})
             };
-            output = runGitCommand(`git ${cacheCommand ?? args.join(' ')}`, options, context.gitCommandRunner).trimEnd();
+            const output = runGitCommand(`git ${cacheCommand ?? args.join(' ')}`, options, context.gitCommandRunner).trimEnd();
+            result = output.length > 0 ? output : null;
         } else {
-            output = execFileSync('git', args, {
-                encoding: 'utf8',
-                stdio: ['pipe', 'pipe', 'ignore'],
-                env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' },
-                timeout: GIT_COMMAND_TIMEOUT_MS,
-                windowsHide: true,
-                ...(cwd ? { cwd } : {})
-            }).trimEnd();
+            const rawOutput = execGit(args, cwd, encoding);
+            const output = encoding === 'utf8' ? rawOutput.trimEnd() : rawOutput;
+            result = output.length > 0 ? output : null;
         }
-
-        const result = output.length > 0 ? output : null;
-        const entry = createCacheEntry(result, metadata, now);
-        gitCommandCache.set(memoryCacheKey, entry);
-        if (!hasRunner) {
-            writePersistentCacheEntry(metadata, persistentCacheKey, cwd, entry);
-        }
-        return result;
     } catch {
-        const entry = createCacheEntry(null, metadata, now);
-        gitCommandCache.set(memoryCacheKey, entry);
-        if (!hasRunner) {
-            writePersistentCacheEntry(metadata, persistentCacheKey, cwd, entry);
-        }
-        return null;
+        result = null;
     }
+
+    // Stamped after the run, so a command slower than the TTL (status in a
+    // large repository, or one cut off by the timeout) still gets the full TTL
+    // of reuse rather than expiring the moment it returns.
+    const entry = createCacheEntry(result, metadata, Date.now());
+    commandCache.set(memoryCacheKey, entry);
+    if (!hasRunner) {
+        writePersistentCacheEntry(metadata, persistentCacheKey, cwd, entry);
+    }
+    return result;
 }
 
 export function runGitInDir(command: string, dir: string, runner?: GitCommandRunner): string | null {
@@ -411,6 +625,8 @@ export function runGitInDir(command: string, dir: string, runner?: GitCommandRun
         const options: GitCommandOptions = {
             encoding: 'utf8',
             stdio: ['pipe', 'pipe', 'ignore'],
+            env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' },
+            windowsHide: true,
             cwd: dir
         };
         const output = runGitCommand(`git ${command}`, options, runner).trimEnd();
@@ -446,7 +662,7 @@ export interface TotalAheadBehind {
 }
 
 export function getTotalAheadBehind(context: RenderContext): TotalAheadBehind {
-    const output = runGit(`for-each-ref '--format=%(ahead-behind:@{push})' refs/heads`, context);
+    const output = runGitArgs(['for-each-ref', '--format=%(ahead-behind:@{push})', 'refs/heads'], context);
     if (!output)
         return { ahead: 0, behind: 0 };
 
@@ -460,11 +676,11 @@ export function getTotalAheadBehind(context: RenderContext): TotalAheadBehind {
 
         const parts = trimmed.split(/\s+/);
         if (parts.length === 2) {
-            const a = parseInt(parts[0] ?? '0', 10);
-            const b = parseInt(parts[1] ?? '0', 10);
-            if (!isNaN(a))
+            const a = Number.parseInt(parts[0] ?? '0', 10);
+            const b = Number.parseInt(parts[1] ?? '0', 10);
+            if (!Number.isNaN(a))
                 ahead += a;
-            if (!isNaN(b))
+            if (!Number.isNaN(b))
                 behind += b;
         }
     }
@@ -479,7 +695,7 @@ export function getDirtyWorktreeCount(context: RenderContext): number {
         : getWorktreePaths(context);
     let count = 0;
     for (const path of paths) {
-        const status = runGitInDir('--no-optional-locks status --porcelain', path, context.gitCommandRunner);
+        const status = runGitInDir('status --porcelain', path, context.gitCommandRunner);
         if (status) {
             count++;
         }
@@ -492,6 +708,8 @@ export function getDirtyWorktreeCount(context: RenderContext): number {
  */
 export function clearGitCache(): void {
     gitCommandCache.clear();
+    injectedGitCommandCaches = new WeakMap<GitCommandRunner, Map<string, GitCacheEntry>>();
+    filterOverrideCache.clear();
 }
 
 export function isInsideGitWorkTree(context: RenderContext): boolean {
@@ -499,29 +717,24 @@ export function isInsideGitWorkTree(context: RenderContext): boolean {
 }
 
 export function getGitWorktreeName(context: RenderContext): string | null {
-    const worktreeDir = runGit('rev-parse --git-dir', context);
-    if (!worktreeDir)
+    const output = runGit('rev-parse --git-dir --git-common-dir', context);
+    const [gitDir, commonDir] = (output ?? '')
+        .split('\n')
+        .map(dir => dir.trim().replace(/\\/g, '/'));
+    if (!gitDir)
         return null;
 
-    const normalizedGitDir = worktreeDir.replace(/\\/g, '/');
-
-    if (normalizedGitDir.endsWith('/.git') || normalizedGitDir === '.git')
-        return 'main';
-
-    const repoMarker = '.git/worktrees/';
-    const repoMarkerIndex = normalizedGitDir.lastIndexOf(repoMarker);
-    if (repoMarkerIndex !== -1) {
-        const worktree = normalizedGitDir.slice(repoMarkerIndex + repoMarker.length);
+    // A linked worktree's git dir is <common dir>/worktrees/<name>, where the
+    // common dir is the main repo's (.git, or the bare repo itself)
+    const linkedPrefix = `${commonDir}/worktrees/`;
+    if (commonDir && gitDir.startsWith(linkedPrefix)) {
+        const worktree = gitDir.slice(linkedPrefix.length);
         return worktree.length > 0 ? worktree : null;
     }
 
-    const bareMarker = '/worktrees/';
-    const bareMarkerIndex = normalizedGitDir.lastIndexOf(bareMarker);
-    if (bareMarkerIndex === -1)
-        return null;
-
-    const worktree = normalizedGitDir.slice(bareMarkerIndex + bareMarker.length);
-    return worktree.length > 0 ? worktree : null;
+    // Any other git dir is the main worktree's: .git, a submodule's
+    // .git/modules/<name>, or a --separate-git-dir path
+    return 'main';
 }
 
 function parseDiffShortStat(stat: string): GitChangeCounts {
@@ -529,8 +742,8 @@ function parseDiffShortStat(stat: string): GitChangeCounts {
     const deleteMatch = /(\d+)\s+deletions?/.exec(stat);
 
     return {
-        insertions: insertMatch?.[1] ? parseInt(insertMatch[1], 10) : 0,
-        deletions: deleteMatch?.[1] ? parseInt(deleteMatch[1], 10) : 0
+        insertions: insertMatch?.[1] ? Number.parseInt(insertMatch[1], 10) : 0,
+        deletions: deleteMatch?.[1] ? Number.parseInt(deleteMatch[1], 10) : 0
     };
 }
 
@@ -691,10 +904,10 @@ function parseAheadBehindPair(output: string | null): GitAheadBehind | null {
     if (parts.length !== 2 || !parts[0] || !parts[1])
         return null;
 
-    const ahead = parseInt(parts[0], 10);
-    const behind = parseInt(parts[1], 10);
+    const ahead = Number.parseInt(parts[0], 10);
+    const behind = Number.parseInt(parts[1], 10);
 
-    if (isNaN(ahead) || isNaN(behind))
+    if (Number.isNaN(ahead) || Number.isNaN(behind))
         return null;
 
     return { ahead, behind };
@@ -720,14 +933,16 @@ export function getGitAheadBehind(context: RenderContext): GitAheadBehind | null
 }
 
 export function getGitConflictCount(context: RenderContext): number {
-    const output = runGit('ls-files --unmerged', context);
+    // Latin-1 maps each byte to a distinct code point, preserving arbitrary Git
+    // pathnames through string comparisons and the JSON cache. It is not display text.
+    const output = runGitArgsEncoded(['ls-files', '--unmerged', '-z'], context, undefined, 'latin1');
     if (!output)
         return 0;
 
-    // Count unique file paths (unmerged files appear 3 times in output)
-    const files = new Set(output.split('\n').map((line) => {
-        const parts = line.split(/\s+/).slice(3);
-        return parts.join(' ');
+    // Preserve exact paths while deduplicating the index stages for each file.
+    const files = new Set(output.split('\0').map((entry) => {
+        const separator = entry.indexOf('\t');
+        return separator === -1 ? '' : entry.slice(separator + 1);
     }).filter(path => path.length > 0));
     return files.size;
 }

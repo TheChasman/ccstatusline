@@ -54,7 +54,7 @@ describe('GitHybridBranchWidget', () => {
     it('should collapse matching branch and worktree values', () => {
         mockGitRunner.mockReturnValueOnce('true\n');
         mockGitRunner.mockReturnValueOnce('feature/demo');
-        mockGitRunner.mockReturnValueOnce('/repo/.git/worktrees/feature/demo');
+        mockGitRunner.mockReturnValueOnce('/repo/.git/worktrees/feature/demo\n/repo/.git');
 
         expect(render()).toBe('𖠰⎇ demo');
     });
@@ -62,7 +62,7 @@ describe('GitHybridBranchWidget', () => {
     it('should collapse matching branch and worktree values with raw value', () => {
         mockGitRunner.mockReturnValueOnce('true\n');
         mockGitRunner.mockReturnValueOnce('feature/demo');
-        mockGitRunner.mockReturnValueOnce('/repo/.git/worktrees/feature/demo');
+        mockGitRunner.mockReturnValueOnce('/repo/.git/worktrees/feature/demo\n/repo/.git');
 
         expect(render({ rawValue: true })).toBe('demo');
     });
@@ -70,7 +70,7 @@ describe('GitHybridBranchWidget', () => {
     it('should collapse a worktree that matches the branch after its prefix', () => {
         mockGitRunner.mockReturnValueOnce('true\n');
         mockGitRunner.mockReturnValueOnce('feature/demo');
-        mockGitRunner.mockReturnValueOnce('/repo/.git/worktrees/demo');
+        mockGitRunner.mockReturnValueOnce('/repo/.git/worktrees/demo\n/repo/.git');
 
         expect(render()).toBe('𖠰⎇ demo');
     });
@@ -78,7 +78,7 @@ describe('GitHybridBranchWidget', () => {
     it('should render different branch and worktree values in parens', () => {
         mockGitRunner.mockReturnValueOnce('true\n');
         mockGitRunner.mockReturnValueOnce('feature/demo');
-        mockGitRunner.mockReturnValueOnce('/repo/.git/worktrees/demo-worktree');
+        mockGitRunner.mockReturnValueOnce('/repo/.git/worktrees/demo-worktree\n/repo/.git');
 
         expect(render()).toBe('𖠰demo-worktree (⎇demo)');
     });
@@ -86,7 +86,7 @@ describe('GitHybridBranchWidget', () => {
     it('should render different branch and worktree values in parens with raw value', () => {
         mockGitRunner.mockReturnValueOnce('true\n');
         mockGitRunner.mockReturnValueOnce('feature/demo');
-        mockGitRunner.mockReturnValueOnce('/repo/.git/worktrees/demo-worktree');
+        mockGitRunner.mockReturnValueOnce('/repo/.git/worktrees/demo-worktree\n/repo/.git');
 
         expect(render({ rawValue: true })).toBe('demo-worktree (demo)');
     });
@@ -102,7 +102,7 @@ describe('GitHybridBranchWidget', () => {
     it('should render the worktree once when branch lookup is empty', () => {
         mockGitRunner.mockReturnValueOnce('true\n');
         mockGitRunner.mockReturnValueOnce('');
-        mockGitRunner.mockReturnValueOnce('/repo/.git/worktrees/demo-worktree');
+        mockGitRunner.mockReturnValueOnce('/repo/.git/worktrees/demo-worktree\n/repo/.git');
 
         expect(render()).toBe('𖠰⎇ demo-worktree');
     });

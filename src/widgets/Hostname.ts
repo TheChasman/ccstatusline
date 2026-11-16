@@ -27,7 +27,7 @@ function getShortHostname(): string {
 
 export class HostnameWidget implements Widget {
     getDefaultColor(): string {
-        return 'gray';
+        return 'brightBlack';
     }
 
     getDescription(): string {

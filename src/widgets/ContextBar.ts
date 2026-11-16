@@ -28,13 +28,18 @@ import {
 } from '../utils/number-format';
 import { getTrafficLightColor } from '../utils/traffic-light';
 
+import { makeLineProgressBar } from './shared/progress-bar';
+import { formatRawOrLabeledValue } from './shared/raw-or-labeled';
 import { makeSliderBar } from './shared/usage-display';
 
-type DisplayMode = 'progress' | 'progress-short' | 'rail-only' | 'slider' | 'slider-only';
+const LABEL = 'Context: ';
+const BRAILLE_LABEL = 'Ctxt: ';
+
+type DisplayMode = 'progress' | 'progress-short' | 'rail-only' | 'slider' | 'slider-only' | 'line';
 
 function getDisplayMode(item: WidgetItem): DisplayMode {
     const mode = item.metadata?.display;
-    if (mode === 'progress' || mode === 'rail-only' || mode === 'slider' || mode === 'slider-only') {
+    if (mode === 'progress' || mode === 'rail-only' || mode === 'slider' || mode === 'slider-only' || mode === 'line') {
         return mode;
     }
     return 'progress-short';
@@ -42,6 +47,11 @@ function getDisplayMode(item: WidgetItem): DisplayMode {
 
 function isBarSliderMode(mode: DisplayMode): boolean {
     return mode === 'slider' || mode === 'slider-only';
+}
+
+// The modes drawn with the coloured Braille rail
+function isBrailleMode(mode: DisplayMode): boolean {
+    return mode === 'progress' || mode === 'progress-short' || mode === 'rail-only';
 }
 
 function useAsciiRail(): boolean {
@@ -102,6 +112,9 @@ export class ContextBarWidget implements Widget {
     getDescription(): string { return 'Shows context usage as a progress bar'; }
     getDisplayName(): string { return 'Context Bar'; }
     getCategory(): string { return 'Context'; }
+    getLabelPrefix(item: WidgetItem): string {
+        return isBrailleMode(getDisplayMode(item)) ? BRAILLE_LABEL : LABEL;
+    }
 
     getEditorDisplay(item: WidgetItem): WidgetEditorDisplay {
         const mode = getDisplayMode(item);
@@ -115,6 +128,8 @@ export class ContextBarWidget implements Widget {
             modifiers.push('short bar');
         } else if (mode === 'slider-only') {
             modifiers.push('short bar only');
+        } else if (mode === 'line') {
+            modifiers.push('line bar');
         }
 
         return {
@@ -137,7 +152,9 @@ export class ContextBarWidget implements Widget {
                     ? 'slider'
                     : currentMode === 'slider'
                         ? 'slider-only'
-                        : 'progress-short';
+                        : currentMode === 'slider-only'
+                            ? 'line'
+                            : 'progress-short';
 
         return {
             ...item,
@@ -160,36 +177,36 @@ export class ContextBarWidget implements Widget {
             if (isBarSliderMode(displayMode)) {
                 const slider = makeSliderBar(25);
                 const sliderDisplay = displayMode === 'slider' ? `${slider} ${usedDisplay}/${totalDisplay} (${percentDisplay})` : slider;
-                return item.rawValue ? sliderDisplay : `Context: ${sliderDisplay}`;
+                return formatRawOrLabeledValue(item, this.getLabelPrefix(item), sliderDisplay);
+            }
+            if (displayMode === 'line') {
+                const lineDisplay = `${makeLineProgressBar(25)} ${usedDisplay}/${totalDisplay} (${percentDisplay})`;
+                return formatRawOrLabeledValue(item, this.getLabelPrefix(item), lineDisplay);
             }
             const barWidth = context.contextBarWidths?.[item.id] ?? context.contextBarWidth ?? resolveBrailleBarWidth(item.metadata);
             const rail = renderBrailleRail(50000, 200000, barWidth, item, settings);
             if (displayMode === 'rail-only')
-                return rail ? (item.rawValue ? rail : `Ctxt: ${rail}`) : null;
+                return rail ? formatRawOrLabeledValue(item, this.getLabelPrefix(item), rail) : null;
             const previewDisplay = `${rail ? `${rail} ` : ''}${usedDisplay}/${totalDisplay} (${percentDisplay})`;
-            return item.rawValue ? previewDisplay : `Ctxt: ${previewDisplay}`;
+            return formatRawOrLabeledValue(item, this.getLabelPrefix(item), previewDisplay);
         }
 
         const contextWindowMetrics = getContextWindowMetrics(context.data);
 
-        let total = contextWindowMetrics.windowSize;
+        const modelIdentifier = getModelContextIdentifier(context.data?.model);
+        const total = getContextConfig(modelIdentifier, contextWindowMetrics.windowSize).maxTokens;
         let used = contextWindowMetrics.contextLengthTokens;
 
         if (used === null && context.tokenMetrics) {
             used = context.tokenMetrics.contextLength;
         }
 
-        if (total === null && context.tokenMetrics) {
-            const modelIdentifier = getModelContextIdentifier(context.data?.model);
-            total = getContextConfig(modelIdentifier).maxTokens;
-        }
-
-        if (used === null || total === null || total <= 0) {
-            if (isBarSliderMode(displayMode))
+        if (used === null || total <= 0) {
+            if (!isBrailleMode(displayMode))
                 return null;
             const barWidth = context.contextBarWidths?.[item.id] ?? context.contextBarWidth ?? resolveBrailleBarWidth(item.metadata);
             const rail = renderBrailleRail(0, 0, barWidth, item, settings);
-            return item.rawValue ? rail : `Ctxt: ${rail}`;
+            return formatRawOrLabeledValue(item, this.getLabelPrefix(item), rail);
         }
 
         const percent = (used / total) * 100;
@@ -201,16 +218,21 @@ export class ContextBarWidget implements Widget {
         if (isBarSliderMode(displayMode)) {
             const slider = makeSliderBar(clampedPercent);
             const sliderDisplay = displayMode === 'slider' ? `${slider} ${usedDisplay}/${totalDisplay} (${percentDisplay})` : slider;
-            return item.rawValue ? sliderDisplay : `Context: ${sliderDisplay}`;
+            return formatRawOrLabeledValue(item, this.getLabelPrefix(item), sliderDisplay);
+        }
+
+        if (displayMode === 'line') {
+            const lineDisplay = `${makeLineProgressBar(clampedPercent)} ${usedDisplay}/${totalDisplay} (${percentDisplay})`;
+            return formatRawOrLabeledValue(item, this.getLabelPrefix(item), lineDisplay);
         }
 
         const barWidth = context.contextBarWidths?.[item.id] ?? context.contextBarWidth ?? resolveBrailleBarWidth(item.metadata);
         const rail = renderBrailleRail(used, total, barWidth, item, settings);
         if (displayMode === 'rail-only')
-            return rail ? (item.rawValue ? rail : `Ctxt: ${rail}`) : null;
+            return rail ? formatRawOrLabeledValue(item, this.getLabelPrefix(item), rail) : null;
         const display = `${rail ? `${rail} ` : ''}${usedDisplay}/${totalDisplay} (${percentDisplay})`;
 
-        return item.rawValue ? display : `Ctxt: ${display}`;
+        return formatRawOrLabeledValue(item, this.getLabelPrefix(item), display);
     }
 
     getCustomKeybinds(): CustomKeybind[] {
@@ -237,19 +259,15 @@ export class ContextBarWidget implements Widget {
         }
 
         const contextWindowMetrics = getContextWindowMetrics(context.data);
-        let total = contextWindowMetrics.windowSize;
+        const modelIdentifier = getModelContextIdentifier(context.data?.model);
+        const total = getContextConfig(modelIdentifier, contextWindowMetrics.windowSize).maxTokens;
         let used = contextWindowMetrics.contextLengthTokens;
 
         if (used === null && context.tokenMetrics) {
             used = context.tokenMetrics.contextLength;
         }
 
-        if (total === null && context.tokenMetrics) {
-            const modelIdentifier = getModelContextIdentifier(context.data?.model);
-            total = getContextConfig(modelIdentifier).maxTokens;
-        }
-
-        if (used === null || total === null || total <= 0) {
+        if (used === null || total <= 0) {
             return null;
         }
 
@@ -272,7 +290,7 @@ export class ContextBarWidget implements Widget {
     }
 
     supportsRawValue(): boolean { return true; }
-    preservesRenderedColors(item: WidgetItem): boolean { return !isBarSliderMode(getDisplayMode(item)); }
+    preservesRenderedColors(item: WidgetItem): boolean { return isBrailleMode(getDisplayMode(item)); }
     supportsColors(item: WidgetItem): boolean { return true; }
     supportsNumberFormat(): boolean { return true; }
 }

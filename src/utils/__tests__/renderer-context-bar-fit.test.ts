@@ -31,7 +31,6 @@ const previousLocale = { LANG: process.env.LANG, LC_ALL: process.env.LC_ALL, LC_
 function renderConfigured(lineWidgets: WidgetItem[], terminalWidth: number, overrides: Partial<Settings> = {}): string {
     const settings: Settings = {
         ...DEFAULT_SETTINGS,
-        flexMode: 'full',
         ...overrides,
         powerline: { ...DEFAULT_SETTINGS.powerline, ...(overrides.powerline ?? {}) }
     };
@@ -100,7 +99,7 @@ describe('assembled Context Bar fitting', () => {
 
     it('shortens the rail around neighbouring text without truncating the readout', () => {
         const line = renderLine(50);
-        const minimum = renderLine(43);
+        const minimum = renderLine(42);
 
         expect(railWidth(line)).toBeGreaterThanOrEqual(10);
         expect(railWidth(line)).toBeLessThan(25);
@@ -108,11 +107,11 @@ describe('assembled Context Bar fitting', () => {
         expect(getVisibleText(line)).toContain('pre ');
         expect(getVisibleText(line)).toContain('50k/100k (50%)');
         expect(getVisibleText(line)).not.toContain('...');
-        expect(getVisibleWidth(line)).toBeLessThanOrEqual(44);
+        expect(getVisibleWidth(line)).toBeLessThanOrEqual(45);
     });
 
     it('drops the rail below ten cells and preserves the numeric readout', () => {
-        const line = renderLine(42);
+        const line = renderLine(41);
 
         expect(railWidth(line)).toBe(0);
         expect(getVisibleText(line)).toContain('Ctxt: 50k/100k (50%)');
@@ -130,7 +129,7 @@ describe('assembled Context Bar fitting', () => {
         expect(railWidth(medium)).toBeGreaterThanOrEqual(10);
         expect(railWidth(medium)).toBeLessThan(25);
         expect(railWidth(narrow)).toBe(0);
-        for (const [line, width] of [[wide, 84], [medium, 49], [narrow, 34]] as const) {
+        for (const [line, width] of [[wide, 85], [medium, 50], [narrow, 35]] as const) {
             expect(getVisibleText(line)).toContain('50k/100k (50%)');
             expect(getVisibleText(line)).not.toContain('...');
             expect(getVisibleWidth(line)).toBeLessThanOrEqual(width);
@@ -148,13 +147,12 @@ describe('assembled Context Bar fitting', () => {
         expect(getVisibleText(withAlignment)).not.toContain('...');
         expect(railWidth(withAlignment)).toBeGreaterThanOrEqual(10);
         expect(railWidth(withAlignment)).toBeLessThan(25);
-        expect(getVisibleWidth(withAlignment)).toBeLessThanOrEqual(49);
+        expect(getVisibleWidth(withAlignment)).toBeLessThanOrEqual(50);
     });
 
     it('preserves shared Powerline column alignment while fitting rails on two lines', () => {
         const settings: Settings = {
             ...DEFAULT_SETTINGS,
-            flexMode: 'full',
             powerline: { ...DEFAULT_SETTINGS.powerline, enabled: true, autoAlign: true }
         };
         const lines: WidgetItem[][] = [
@@ -194,14 +192,13 @@ describe('assembled Context Bar fitting', () => {
         for (const [line, plain] of output.map((line, index) => [line, visible[index]] as const)) {
             expect(plain).toContain(' END');
             expect(plain).not.toContain('...');
-            expect(getVisibleWidth(line)).toBeLessThanOrEqual(49);
+            expect(getVisibleWidth(line)).toBeLessThanOrEqual(50);
         }
     });
 
     it('aligns the trailing Powerline separator when the other line owns the wider bar', () => {
         const settings: Settings = {
             ...DEFAULT_SETTINGS,
-            flexMode: 'full',
             powerline: { ...DEFAULT_SETTINGS.powerline, enabled: true, autoAlign: true }
         };
         const lines: WidgetItem[][] = [
@@ -236,12 +233,12 @@ describe('assembled Context Bar fitting', () => {
         const visible = output.map(getVisibleText);
 
         expect(visible[0]?.lastIndexOf('')).toBe(visible[1]?.lastIndexOf(''));
-        expect(visible[0]?.lastIndexOf('')).toBe(59);
-        expect(output.map(railWidth)).toEqual([10, 34]);
+        expect(visible[0]?.lastIndexOf('')).toBe(60);
+        expect(output.map(railWidth)).toEqual([10, 35]);
         for (const [line, plain] of output.map((line, index) => [line, visible[index]] as const)) {
             expect(plain).toContain(' END');
             expect(plain).not.toContain('...');
-            expect(getVisibleWidth(line)).toBeLessThanOrEqual(64);
+            expect(getVisibleWidth(line)).toBeLessThanOrEqual(65);
         }
     });
 
@@ -254,10 +251,10 @@ describe('assembled Context Bar fitting', () => {
         const visible = getVisibleText(line);
         const railWidths = [...visible.matchAll(/┃([^┃]+)┃/gu)].map(match => match[1]?.length);
 
-        expect(railWidths).toEqual([38, 10]);
+        expect(railWidths).toEqual([39, 10]);
         expect(visible.match(/50k\/100k \(50%\)/g)).toHaveLength(2);
         expect(visible).not.toContain('...');
-        expect(getVisibleWidth(line)).toBeLessThanOrEqual(94);
+        expect(getVisibleWidth(line)).toBeLessThanOrEqual(95);
     });
 
     it('lets a global foreground override own the entire rail in regular and powerline output', () => {
@@ -300,7 +297,32 @@ describe('assembled Context Bar fitting', () => {
 
     it('keeps unrelated long widgets subject to ordinary truncation', () => {
         const line = renderLine(18);
-        expect(getVisibleWidth(line)).toBe(12);
+        expect(getVisibleWidth(line)).toBe(13);
         expect(getVisibleText(line)).toContain('...');
+    });
+
+    it('does not fit thin line mode as a Braille rail', () => {
+        const lineWidget: WidgetItem = { id: 'line', type: 'context-bar', metadata: { display: 'line' } };
+        const plain = getVisibleText(renderConfigured([lineWidget], 80));
+
+        expect(plain).toBe(`Context: ${'━'.repeat(8)}${'─'.repeat(8)} 50k/100k (50%)`);
+        expect(getVisibleText(renderConfigured([lineWidget], 25))).toContain('...');
+    });
+
+    it('keeps terminal sanitization when fitting rerenders a bar', () => {
+        const bar: WidgetItem = {
+            id: 'bar',
+            type: 'context-bar',
+            metadata: { label: 'Safe\x1b]52;c;ZWNobyBwd25lZA==\x07\x1b[2J: ' }
+        };
+        for (const enabled of [false, true]) {
+            const line = renderConfigured([bar], 40, { powerline: { ...DEFAULT_SETTINGS.powerline, enabled } });
+
+            expect(railWidth(line)).toBeLessThan(25);
+            expect(line).not.toContain('\x1b]52');
+            expect(line).not.toContain('\x1b[2J');
+            expect(getVisibleText(line)).toContain('Safe: ');
+            expect(getVisibleText(line)).toContain('50k/100k (50%)');
+        }
     });
 });

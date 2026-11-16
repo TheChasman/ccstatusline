@@ -1,8 +1,8 @@
 import chalk from 'chalk';
-import * as fs from 'fs';
-import * as os from 'os';
-import * as path from 'path';
-import type { Mock } from 'vitest';
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import type { MockInstance } from 'vitest';
 import {
     afterEach,
     beforeEach,
@@ -17,20 +17,30 @@ import type {
     StatusJSON,
     WidgetItem
 } from '../../types';
-import { DEFAULT_SETTINGS } from '../../types/Settings';
+import {
+    DEFAULT_SETTINGS,
+    type Settings
+} from '../../types/Settings';
 import { StatusJSONSchema } from '../../types/StatusJSON';
-import { loadClaudeSettingsSync } from '../../utils/claude-settings';
+import * as claudeSettings from '../../utils/claude-settings';
 import {
     applyColors,
     updateColorMap
 } from '../../utils/colors';
+import {
+    calculateMaxWidthsFromPreRendered,
+    preRenderAllWidgets,
+    renderStatusLine
+} from '../../utils/renderer';
 import { getTrafficLightColor } from '../../utils/traffic-light';
 import { ThinkingEffortWidget } from '../ThinkingEffort';
 
-// Mock claude-settings to avoid filesystem reads in tests
-vi.mock('../../utils/claude-settings', () => ({ loadClaudeSettingsSync: vi.fn() }));
-
-const mockedLoadSettings = loadClaudeSettingsSync as Mock;
+// Stub the settings read to avoid filesystem reads in tests. vi.spyOn on the
+// module namespace rather than vi.mock('../../utils/claude-settings', ...): a
+// factory-based vi.mock is not file-scoped under this test runner, and when
+// claude-settings.test.ts ran later in the same invocation, its own
+// loadClaudeSettingsSync tests got this file's stub instead of the real one.
+let mockedLoadSettings: MockInstance<typeof claudeSettings.loadClaudeSettingsSync>;
 const MODEL_WITH_HIGH_EFFORT = '<local-command-stdout>Set model to \u001b[1mopus (claude-opus-4-6)\u001b[22m with \u001b[1mhigh\u001b[22m effort</local-command-stdout>';
 const MODEL_WITH_LOW_EFFORT = '<local-command-stdout>Set model to \u001b[1msonnet (claude-sonnet-4-5)\u001b[22m with \u001b[1mlow\u001b[22m effort</local-command-stdout>';
 const MODEL_WITH_MAX_EFFORT = '<local-command-stdout>Set model to \u001b[1mopus (claude-opus-4-6)\u001b[22m with \u001b[1mmax\u001b[22m effort</local-command-stdout>';
@@ -65,6 +75,8 @@ function render(options: {
     statusData?: Partial<StatusJSON>;
     settingsValue?: unknown;
     transcriptThinkingEffort?: RenderContext['transcriptThinkingEffort'];
+    item?: Partial<WidgetItem>;
+    settings?: Partial<Settings>;
 } = {}): string | null {
     const {
         transcriptPath = options.fileContent !== undefined ? path.join(tempDir, 'session.jsonl') : undefined,
@@ -73,7 +85,9 @@ function render(options: {
         isPreview = false,
         statusData = {},
         settingsValue = {},
-        transcriptThinkingEffort
+        transcriptThinkingEffort,
+        item: itemOverrides = {},
+        settings = {}
     } = options;
 
     const widget = new ThinkingEffortWidget();
@@ -89,26 +103,27 @@ function render(options: {
     const item: WidgetItem = {
         id: 'thinking-effort',
         type: 'thinking-effort',
-        rawValue
+        rawValue,
+        ...itemOverrides
     };
 
-    mockedLoadSettings.mockReturnValue(settingsValue);
+    mockedLoadSettings.mockReturnValue(settingsValue as ReturnType<typeof claudeSettings.loadClaudeSettingsSync>);
 
     if (transcriptPath && fileContent !== undefined && fileContent !== null) {
         fs.writeFileSync(transcriptPath, fileContent, 'utf-8');
     }
 
-    return widget.render(item, context, DEFAULT_SETTINGS);
+    return widget.render(item, context, { ...DEFAULT_SETTINGS, ...settings });
 }
 
 describe('ThinkingEffortWidget', () => {
     beforeEach(() => {
-        vi.clearAllMocks();
         tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ccstatusline-thinking-effort-'));
-        mockedLoadSettings.mockReturnValue({});
+        mockedLoadSettings = vi.spyOn(claudeSettings, 'loadClaudeSettingsSync').mockReturnValue({});
     });
 
     afterEach(() => {
+        vi.restoreAllMocks();
         fs.rmSync(tempDir, { recursive: true, force: true });
     });
 
@@ -524,6 +539,14 @@ describe('ThinkingEffortWidget', () => {
             expect(result).toBeNull();
         });
 
+        it('leaves coloring to the level colors once they are on', () => {
+            const widget = new ThinkingEffortWidget();
+            const context: RenderContext = { data: { effort: { level: 'high' } } };
+            const item: WidgetItem = { id: '1', type: 'thinking-effort', metadata: { levelColors: 'true' } };
+
+            expect(widget.getDynamicColors(item, context, DEFAULT_SETTINGS)).toBeNull();
+        });
+
         it('returns white on red for xhigh effort', () => {
             const widget = new ThinkingEffortWidget();
             const context: RenderContext = { data: { thinking_effort: 'xhigh' } };
@@ -654,5 +677,146 @@ describe('ThinkingEffortWidget', () => {
                     .toEqual(enabled ? powerline : normal);
             });
         }
+    });
+
+    describe('brackets and level colors', () => {
+        const ORANGE = '\x1b[38;5;208m';
+        const FG_RESET = '\x1b[39m';
+        const xhighStatus = { effort: { level: 'xhigh' } };
+
+        it('wraps the live effort in the chosen brackets', () => {
+            expect(render({ rawValue: true, statusData: xhighStatus, item: { metadata: { brackets: '()' } } })).toBe('(XH)');
+        });
+
+        it('applies brackets to the preview too', () => {
+            expect(render({ rawValue: true, isPreview: true, item: { metadata: { brackets: '[]' } } })).toBe('[H]');
+        });
+
+        it('colors only the effort by level, leaving the rest to the renderer', () => {
+            const result = render({
+                statusData: xhighStatus,
+                item: { color: 'hex:112233', metadata: { brackets: '()', levelColors: 'true', bracketColor: 'widget' } }
+            });
+
+            expect(result).toBe(`(Eff: ${ORANGE}XH${FG_RESET})`);
+        });
+
+        // The label editor's override replaces "Eff: " inside the brackets
+        it('draws an edited label, or none, with brackets and level colors', () => {
+            expect(render({ isPreview: true, item: { metadata: { brackets: '[]', label: 'T ' } } })).toBe('[T H]');
+            expect(render({ isPreview: true, item: { metadata: { label: '' } } })).toBe('H');
+
+            const result = render({
+                statusData: xhighStatus,
+                item: { color: 'hex:112233', metadata: { levelColors: 'true', label: 'T ' } }
+            });
+            expect(result).toBe(`T ${ORANGE}XH${FG_RESET}`);
+        });
+
+        it('leaves unknown levels to the renderer\'s color', () => {
+            const result = render({
+                rawValue: true,
+                statusData: { effort: { level: 'super-max' } },
+                item: { color: 'hex:112233', metadata: { levelColors: 'true' } }
+            });
+
+            expect(result).toBe('super-max?');
+        });
+
+        it('emits plain text when colors are disabled', () => {
+            const result = render({
+                rawValue: true,
+                statusData: xhighStatus,
+                item: { metadata: { brackets: '()', levelColors: 'true' } },
+                settings: { colorLevel: 0 }
+            });
+
+            expect(result).toBe('(XH)');
+        });
+
+        it('asks the renderer to color around its level runs only while level colors are on', () => {
+            const widget = new ThinkingEffortWidget();
+            const item: WidgetItem = { id: 'e', type: 'thinking-effort' };
+
+            expect(widget.colorsOnlyItsRuns(item)).toBe(false);
+            expect(widget.colorsOnlyItsRuns({ ...item, metadata: { levelColors: 'true' } })).toBe(true);
+        });
+
+        it('cycles brackets from the (b) keybind and opens the level color editor from (l)', () => {
+            const widget = new ThinkingEffortWidget();
+            const item: WidgetItem = { id: 'e', type: 'thinking-effort' };
+            const keybinds = widget.getCustomKeybinds();
+            const bracketAction = keybinds.find(keybind => keybind.key === 'b')?.action ?? '';
+            const colorsAction = keybinds.find(keybind => keybind.key === 'l')?.action ?? '';
+
+            expect(widget.handleEditorAction(bracketAction, item)?.metadata).toEqual({ brackets: '()' });
+            // null hands the action to renderEditor
+            expect(widget.handleEditorAction(colorsAction, item)).toBeNull();
+            expect(widget.renderEditor({ widget: item, onComplete: vi.fn(), onCancel: vi.fn(), action: colorsAction })).not.toBeNull();
+        });
+
+        it('lists the active options beside the name in the line editor', () => {
+            const widget = new ThinkingEffortWidget();
+
+            expect(widget.getEditorDisplay({ id: 'e', type: 'thinking-effort' }).modifierText).toBeUndefined();
+            expect(widget.getEditorDisplay({ id: 'e', type: 'thinking-effort', metadata: { brackets: '<>', levelColors: 'true' } }).modifierText)
+                .toBe('(brackets <>, level colors)');
+        });
+    });
+
+    // The renderer colors everything but the level runs, the way it colors any widget
+    describe('level colors on the status line', () => {
+        const ORANGE = '\x1b[38;5;208m';
+        const FG_RESET = '\x1b[39m';
+        const levelColored: WidgetItem = { id: 'e', type: 'thinking-effort', metadata: { levelColors: 'true' } };
+
+        function renderLine(item: WidgetItem, settings: Partial<Settings>): string {
+            const fullSettings: Settings = { ...DEFAULT_SETTINGS, defaultPadding: '', ...settings };
+            const context: RenderContext = { isPreview: false, terminalWidth: 0, data: { effort: { level: 'xhigh' } } };
+            const preRenderedLines = preRenderAllWidgets([[item]], fullSettings, context);
+            const maxWidths = calculateMaxWidthsFromPreRendered(preRenderedLines, fullSettings);
+            return renderStatusLine([item], fullSettings, context, preRenderedLines[0] ?? [], maxWidths);
+        }
+
+        it('draws the label in the Powerline theme\'s text color', () => {
+            const line = renderLine(levelColored, {
+                colorLevel: 2,
+                powerline: { ...DEFAULT_SETTINGS.powerline, enabled: true, theme: 'nord' }
+            });
+            // nord's first segment at 256 colors: text 16 on background 73
+            const themeText = '\x1b[38;5;16m';
+
+            expect(line).toBe(`${themeText}\x1b[48;5;73mEff: ${ORANGE}XH${themeText}\x1b[49m${FG_RESET}`);
+        });
+
+        it('draws the label and widget-colored brackets in the item color', () => {
+            const item = { ...levelColored, color: 'hex:112233', metadata: { levelColors: 'true', brackets: '()' } };
+            const BASE = '\x1b[38;2;17;34;51m';
+
+            expect(renderLine(item, { colorLevel: 3 })).toBe(
+                `${BASE}${ORANGE}(${BASE}Eff: ${ORANGE}XH${BASE}${ORANGE})${BASE}${FG_RESET}`
+            );
+        });
+
+        it('leaves the label in the terminal\'s color when the item color is "Default"', () => {
+            expect(renderLine({ ...levelColored, color: '' }, { colorLevel: 3 })).toBe(`Eff: ${ORANGE}XH${FG_RESET}`);
+        });
+
+        it('sweeps an item gradient across the label and keeps the level color', () => {
+            const line = renderLine({ ...levelColored, color: 'gradient:atlas' }, { colorLevel: 3 });
+
+            // atlas runs #feac5e to #4bc0c8 across "Eff:", the text it colors
+            expect(line.startsWith('\x1b[38;2;254;172;94mE')).toBe(true);
+            expect(line).toContain(`\x1b[38;2;75;192;200m: ${ORANGE}XH${FG_RESET}`);
+        });
+
+        it('gives way to a global foreground override', () => {
+            expect(renderLine(levelColored, { colorLevel: 3, overrideForegroundColor: 'hex:AABBCC' }))
+                .toBe(`\x1b[38;2;170;187;204mEff: XH${FG_RESET}`);
+        });
+
+        it('colors nothing at the No Color level', () => {
+            expect(renderLine(levelColored, { colorLevel: 0 })).toBe('Eff: XH');
+        });
     });
 });

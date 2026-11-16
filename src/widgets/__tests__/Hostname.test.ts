@@ -86,7 +86,7 @@ describe('HostnameWidget', () => {
     });
 
     it('has correct metadata', () => {
-        expect(widget.getDefaultColor()).toBe('gray');
+        expect(widget.getDefaultColor()).toBe('brightBlack');
         expect(widget.getDisplayName()).toBe('Hostname');
         expect(widget.getDescription()).toBe('Shows the machine\'s friendly local hostname');
         expect(widget.getCategory()).toBe('Environment');

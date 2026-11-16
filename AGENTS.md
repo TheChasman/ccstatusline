@@ -113,7 +113,7 @@ All widgets must implement:
 - `getAllWidgetTypes()`: Returns all available widget types
 - `isKnownWidgetType()`: Validates if a type is registered
 
-**Available Widgets:**
+**Available Widgets** (highlights — the full, current list lives in `src/utils/widget-manifest.ts`):
 - Model, Version, OutputStyle, VoiceStatus, ClaudeStatus - Claude Code metadata and service-health display
 - GitBranch, GitChanges, GitInsertions, GitDeletions, GitWorktree - Git repository status
 - TokensInput, TokensOutput, TokensCached, TokensTotal - Token usage metrics
@@ -127,7 +127,7 @@ All widgets must implement:
 - **Cross-platform stdin reading**: Detects Bun vs Node.js environment and uses appropriate stdin API
 - **Token metrics**: Parses Claude Code transcript files (JSONL format) to calculate token usage
 - **Git integration**: Uses child_process.execSync to get current branch and changes
-- **Terminal width management**: Three modes for handling width (full, full-minus-40, full-until-compact)
+- **Terminal width management**: Lines use the full width minus 5 columns, taken from `CCSTATUSLINE_WIDTH`, then the `COLUMNS` Claude Code sets, then a terminal probe
 - **Flex separators**: Special separator type that expands to fill available space
 - **Powerline mode**: Optional Powerline-style rendering with arrow separators
 - **Custom commands**: Execute shell commands and display output in status line
@@ -144,11 +144,11 @@ Default to using Bun instead of Node.js:
 
 ## Important Notes
 
-- **ink@6.2.0 patch**: The project uses a patch for ink@6.2.0 to fix backspace key handling on macOS
-  - Issue: ink treats `\x7f` (backspace on macOS) as delete key instead of backspace
-  - Fix: Patches `build/parse-keypress.js` to correctly map `\x7f` to backspace
+- **ink@6.2.0 patch**: The project patches ink@6.2.0 with two fixes
+  - Backspace on macOS: ink treats `\x7f` (backspace on macOS) as delete key instead of backspace; the patch makes `build/parse-keypress.js` map `\x7f` to backspace
+  - Text inserted before a sibling: `insertBeforeNode` in `build/dom.js` returns without marking the text node dirty when it inserts before an existing child, so Yoga keeps the old measured width and the line is cut until something re-measures it, such as the next key. The Custom Command and Link editors render `value.slice(0, cursor)`, the cursor cell and the rest as sibling texts, so input with the cursor at the start (an empty field included) is such an insert. It shows when the line grows past the width laid out for it, such as a paste into an empty field. The patch marks the node dirty the way `appendChildNode` does, as ink 6.8.0 does upstream
   - Applied automatically during `bun install` via `patchedDependencies` in package.json
-  - Patch file: `patches/ink@6.2.0.patch`
+  - Patch file: `patches/ink@6.2.0.patch`. To change it, run `bun patch ink@6.2.0`, edit `node_modules/ink`, run `bun patch --commit node_modules/ink`, and drop the empty `.bun-tag-*` file entry bun adds to the patch
 - **Build process**: Two-step build using `bun run build`
   1. `bun build`: Bundles src/ccstatusline.ts into dist/ccstatusline.js targeting Node.js 14+
   2. `postbuild`: Runs scripts/replace-version.ts to replace `__PACKAGE_VERSION__` placeholder with actual version from package.json
@@ -156,7 +156,7 @@ Default to using Bun instead of Node.js:
 - **Dependencies**: All runtime dependencies are bundled using `--packages=external` for npm package
 - **Type checking and linting**: Run checks via `bun run lint` and use `bun run lint:fix` only when you intentionally want ESLint auto-fixes. Never use `npx eslint`, `eslint`, `tsx`, `bun tsc`, or any other variation directly
 - **Lint rules**: Never disable a lint rule via a comment, no matter how benign the lint warning or error may seem
-- **Testing**: Uses Vitest (via Bun) with 6 test files and ~40 test cases covering:
+- **Testing**: Uses Vitest (via Bun); tests live in `__tests__/` directories alongside the code they cover, including:
   - Model context detection and token calculation (src/utils/__tests__/model-context.test.ts)
   - Context percentage calculations (src/utils/__tests__/context-percentage.test.ts)
   - JSONL transcript parsing (src/utils/__tests__/jsonl.test.ts)

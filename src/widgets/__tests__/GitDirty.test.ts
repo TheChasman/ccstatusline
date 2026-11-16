@@ -76,7 +76,7 @@ function createGitCommandRunner(config: {
                 .join('\n');
         }
 
-        if (sub === '--no-optional-locks status --porcelain') {
+        if (sub === 'status --porcelain') {
             const match = worktrees.find(wt => wt.path === options.cwd);
             return match?.dirty ? ' M src/file.ts\n' : '';
         }

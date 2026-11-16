@@ -1,4 +1,4 @@
-import { execFileSync } from 'child_process';
+import { execFileSync } from 'node:child_process';
 import {
     beforeEach,
     describe,
@@ -10,11 +10,16 @@ import {
 import type { RenderContext } from '../../types/RenderContext';
 import { DEFAULT_SETTINGS } from '../../types/Settings';
 import type { WidgetItem } from '../../types/Widget';
-import { expectGitExecOptions } from '../../utils/__tests__/git-test-helpers';
+import { mockExecutableResolution } from '../../utils/__tests__/executable-path-test-helpers';
+import {
+    expectGitExecOptions,
+    gitCommandOf,
+    isolateGitWorkingDirectory
+} from '../../utils/__tests__/git-test-helpers';
 import { clearGitCache } from '../../utils/git';
 import { GitInsertionsWidget } from '../GitInsertions';
 
-vi.mock('child_process', () => ({
+vi.mock('node:child_process', () => ({
     execSync: vi.fn(),
     execFileSync: vi.fn(),
     spawnSync: vi.fn()
@@ -33,7 +38,7 @@ const mockExecFileSync = execFileSync as unknown as {
  */
 function setupGitResponses(responses: Record<string, string>) {
     mockExecFileSync.mockImplementation(((_file: string, args: string[]) => {
-        const sub = args.join(' ');
+        const sub = gitCommandOf(args);
         if (Object.prototype.hasOwnProperty.call(responses, sub))
             return responses[sub];
         throw new Error(`unexpected git call: ${sub}`);
@@ -59,6 +64,9 @@ function render(options: {
 
     return widget.render(item, context, DEFAULT_SETTINGS);
 }
+
+mockExecutableResolution();
+isolateGitWorkingDirectory();
 
 describe('GitInsertionsWidget', () => {
     beforeEach(() => {

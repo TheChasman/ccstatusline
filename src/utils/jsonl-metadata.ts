@@ -4,8 +4,10 @@ import {
     parseJsonlLine
 } from './jsonl-lines';
 
-const KNOWN_THINKING_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max', 'auto'] as const;
-const KNOWN_THINKING_EFFORTS_SET: ReadonlySet<string> = new Set(KNOWN_THINKING_EFFORTS);
+// The levels with their own level color. Auto is also a known setting, but
+// it is a mode rather than a level, so it has no color of its own.
+export const KNOWN_THINKING_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
+const KNOWN_THINKING_EFFORTS_SET: ReadonlySet<string> = new Set([...KNOWN_THINKING_EFFORTS, 'auto']);
 export type TranscriptThinkingEffort = typeof KNOWN_THINKING_EFFORTS[number];
 
 export interface ResolvedThinkingEffort {
