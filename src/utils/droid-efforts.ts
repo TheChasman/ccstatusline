@@ -1,0 +1,127 @@
+import { execFileSync } from 'node:child_process';
+import * as fs from 'node:fs';
+import { homedir } from 'node:os';
+import {
+    dirname,
+    join
+} from 'node:path';
+
+import { withCacheLock } from './cache-lock';
+
+export interface DroidEffortDeps {
+    cachePath: string;
+    probe: () => string;
+}
+
+interface Entry {
+    efforts: string[] | null;
+    source: 'droid-help' | 'owner';
+}
+
+interface RawEntry {
+    efforts?: unknown;
+    source?: unknown;
+}
+
+function validLevels(value: unknown): value is string[] {
+    return Array.isArray(value) && value.length > 0
+        && value.every(level => typeof level === 'string' && level.trim().length > 0);
+}
+
+function readEntries(path: string): Map<string, Entry> {
+    const entries = new Map<string, Entry>();
+    try {
+        const cache = JSON.parse(fs.readFileSync(path, 'utf8')) as {
+            version?: unknown;
+            entries?: Record<string, RawEntry | null>;
+        } | null;
+        if (cache?.version === 1 && cache.entries && !Array.isArray(cache.entries)) {
+            for (const [id, entry] of Object.entries(cache.entries)) {
+                if (entry && (entry.source === 'owner' || entry.source === 'droid-help')
+                    && (entry.efforts === null || validLevels(entry.efforts))) {
+                    entries.set(id, { efforts: entry.efforts, source: entry.source });
+                }
+            }
+        }
+    } catch (error) {
+        if (!(error instanceof SyntaxError) && (error as NodeJS.ErrnoException).code !== 'ENOENT') {
+            throw error;
+        }
+    }
+    return entries;
+}
+
+function parseLevels(help: string, modelId: string): string[] | null {
+    let section = '';
+    let name: string | undefined;
+    for (const line of help.split(/\r?\n/)) {
+        if (/^\S/.test(line)) {
+            section = line.trim();
+        } else if (section === 'Available Models:') {
+            const model = /^\s+(\S+)\s+(.+)$/.exec(line);
+            if (model?.[1] === modelId) {
+                name = model[2]?.trim();
+            }
+        } else if (section === 'Model details:' && name) {
+            const detail = /^\s+- (.+?): supports reasoning: \w+; supported: \[([^\]]*)\]/.exec(line);
+            if (detail?.[2] && detail[1] === name) {
+                const levels = detail[2].split(',').map(level => level.trim());
+                return validLevels(levels) ? levels : null;
+            }
+        }
+    }
+    return null;
+}
+
+function probeHelp(): string {
+    return execFileSync('droid', ['exec', '--help'], {
+        encoding: 'utf8',
+        timeout: 5000,
+        stdio: ['ignore', 'pipe', 'ignore']
+    });
+}
+
+export function getDroidModelEffortLevels(modelId: string, deps?: DroidEffortDeps): readonly string[] | undefined {
+    try {
+        const cachePath = deps?.cachePath ?? join(homedir(), '.config', 'ccstatusline', 'model-efforts.json');
+        const cached = readEntries(cachePath).get(modelId);
+        if (cached) {
+            return cached.efforts ?? undefined;
+        }
+
+        // The probe can outlast the lock's stale threshold. Recheck before merging.
+        let efforts: string[] | null = null;
+        try {
+            efforts = parseLevels((deps?.probe ?? probeHelp)(), modelId);
+        } catch {
+            // Remember a failed probe too.
+        }
+
+        fs.mkdirSync(dirname(cachePath), { recursive: true });
+        let result: string[] | undefined;
+        withCacheLock(cachePath, () => {
+            const entries = readEntries(cachePath);
+            const existing = entries.get(modelId);
+            if (existing) {
+                result = existing.efforts ?? undefined;
+                return;
+            }
+            entries.set(modelId, { efforts, source: 'droid-help' });
+            const temp = cachePath + '.tmp';
+            try {
+                fs.writeFileSync(temp, JSON.stringify({ version: 1, entries: Object.fromEntries(entries) }));
+                fs.renameSync(temp, cachePath);
+                result = efforts ?? undefined;
+            } finally {
+                try {
+                    fs.unlinkSync(temp);
+                } catch {
+                    // Already renamed or unavailable.
+                }
+            }
+        });
+        return result;
+    } catch {
+        return undefined;
+    }
+}
