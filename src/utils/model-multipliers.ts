@@ -4,8 +4,42 @@ interface PromotionalMultiplier {
     regularMultiplier: number;
 }
 
-// Snapshot of https://docs.factory.com/models.md, 2026-10-06; new prices require a manual refresh.
+// Snapshot of https://docs.factory.com/models.md, 2026-12-26; new prices require a manual refresh.
 const MODEL_MULTIPLIERS: ReadonlyMap<string, number | PromotionalMultiplier> = new Map<string, number | PromotionalMultiplier>([
+    ['claude-fable-5.2', 3.2],
+    ['claude-opus-5-6', 1.6],
+    ['claude-sonnet-5-6', 0.8],
+    ['claude-haiku-5-5', 0.04],
+    ['gpt-6.3-astra', 3.2],
+    ['gpt-6.3-astra-fast', 6.4],
+    ['gpt-6.2-astra', 3.2],
+    ['gpt-6.2-astra-fast', 6.4],
+    ['gpt-6.2-astra-ultrafast', 9.6],
+    ['gpt-6.2-sol', 0.8],
+    ['gpt-6.2-sol-fast', 1.6],
+    ['gpt-6.2-sol-ultrafast', 2.4],
+    ['gpt-6.1-sol-ultrafast', 4.8],
+    ['gpt-6-sol-fast', 1.6],
+    ['gpt-6-luna-fast', 0.08],
+    ['gpt-6.1-terra', 0.4],
+    ['gemini-helium', 0.6],
+    ['gemini-4-neon', 1.2],
+    ['gemini-4-hydrogen', 0.6],
+    ['gemini-4-carbon', 1.6],
+    ['gemini-4-argon', 1.6],
+    ['mistral-5-flash', 0.084],
+    ['mistral-5-nano', 0.042],
+    ['mistral-large-4', 0.544],
+    ['glm-5.4', 0.56],
+    ['kimi-k3.1-pro', 0.8],
+    ['nemotron-3.5-super', 0.08],
+    ['deepseek-v4.1-flash-1214', 0.1],
+    ['deepseek-v4.1-flash-1017', 0.12],
+    ['minimax-m3.1-flash', 0.06],
+    ['muse-spark-1.3', 0.5],
+    ['muse-spark-1.2', 0.5],
+    ['beam-1.0', 0.52],
+    ['ergo-1.0', 0.4],
     ['claude-fable-5.1', 4],
     ['claude-fable-5', 4],
     ['claude-opus-5-5', 1.6],
@@ -79,6 +113,21 @@ export function getModelMultiplier(modelId: string, now: Date = new Date()): num
     return now.getTime() < price.expiresAt ? price.multiplier : price.regularMultiplier;
 }
 
-export function getMultiplierTrafficLight(multiplier: number): 'green' | 'orange' | 'red' {
-    return multiplier < 1 ? 'green' : multiplier < 2 ? 'orange' : 'red';
+export function getMultiplierTrafficLight(multiplier: number) {
+    if (multiplier < 0.5) {
+        return 'paleBlue';
+    }
+    if (multiplier < 0.8) {
+        return 'green';
+    }
+    if (multiplier < 1) {
+        return 'purple';
+    }
+    if (multiplier < 2) {
+        return 'orange';
+    }
+    if (multiplier < 3.2) {
+        return 'red';
+    }
+    return 'burner';
 }

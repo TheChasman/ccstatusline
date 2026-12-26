@@ -180,7 +180,7 @@ describe('ThinkingEffortWidget', () => {
                 { id: 'thinking-effort', type: 'thinking-effort' },
                 { data: statusData },
                 DEFAULT_SETTINGS
-            )).toEqual({ color: 'ansi256:214' });
+            )).toEqual({ color: 'ansi256:93', backgroundColor: 'bgBlack' });
         });
 
         it('reads max effort from status JSON', () => {
@@ -465,25 +465,25 @@ describe('ThinkingEffortWidget', () => {
             const item: WidgetItem = { id: '1', type: 'thinking-effort' };
 
             const result = widget.getDynamicColors(item, context, DEFAULT_SETTINGS);
-            expect(result).toEqual({ color: getTrafficLightColor('green', DEFAULT_SETTINGS.colorLevel) });
+            expect(result).toEqual({ backgroundColor: 'bgBlack', color: getTrafficLightColor('green', DEFAULT_SETTINGS.colorLevel) });
         });
 
-        it('returns amber for medium effort', () => {
+        it('returns purple for medium effort', () => {
             const widget = new ThinkingEffortWidget();
             const context: RenderContext = { data: { thinking_effort: 'medium' } };
             const item: WidgetItem = { id: '1', type: 'thinking-effort' };
 
             const result = widget.getDynamicColors(item, context, DEFAULT_SETTINGS);
-            expect(result).toEqual({ color: getTrafficLightColor('orange', DEFAULT_SETTINGS.colorLevel) });
+            expect(result).toEqual({ backgroundColor: 'bgBlack', color: getTrafficLightColor('purple', DEFAULT_SETTINGS.colorLevel) });
         });
 
-        it('returns red for high effort', () => {
+        it('returns amber for high effort', () => {
             const widget = new ThinkingEffortWidget();
             const context: RenderContext = { data: { thinking_effort: 'high' } };
             const item: WidgetItem = { id: '1', type: 'thinking-effort' };
 
             const result = widget.getDynamicColors(item, context, DEFAULT_SETTINGS);
-            expect(result).toEqual({ color: getTrafficLightColor('red', DEFAULT_SETTINGS.colorLevel) });
+            expect(result).toEqual({ backgroundColor: 'bgBlack', color: getTrafficLightColor('orange', DEFAULT_SETTINGS.colorLevel) });
         });
 
         it('returns dark gray for Auto Model', () => {
@@ -509,7 +509,7 @@ describe('ThinkingEffortWidget', () => {
 
             const result = widget.getDynamicColors(item, context, settings);
             expect(result).toEqual({
-                backgroundColor: 'bgWhite',
+                backgroundColor: 'bgBrightWhite',
                 color: getTrafficLightColor('red', settings.colorLevel),
                 bold: true
             });
@@ -524,7 +524,7 @@ describe('ThinkingEffortWidget', () => {
 
             const result = widget.getDynamicColors(item, context, settings);
             expect(result).toEqual({
-                backgroundColor: 'bgWhite',
+                backgroundColor: 'bgBrightWhite',
                 color: getTrafficLightColor('red', settings.colorLevel),
                 bold: true
             });
@@ -547,54 +547,15 @@ describe('ThinkingEffortWidget', () => {
             expect(widget.getDynamicColors(item, context, DEFAULT_SETTINGS)).toBeNull();
         });
 
-        it('returns white on red for xhigh effort', () => {
+        it('returns red on black for xhigh effort', () => {
             const widget = new ThinkingEffortWidget();
             const context: RenderContext = { data: { thinking_effort: 'xhigh' } };
             const item: WidgetItem = { id: '1', type: 'thinking-effort' };
 
             const result = widget.getDynamicColors(item, context, DEFAULT_SETTINGS);
             expect(result).toEqual({
-                color: 'white',
-                backgroundColor: getTrafficLightColor('red', DEFAULT_SETTINGS.colorLevel)
-            });
-        });
-
-        it('returns purple for auto effort (normal mode)', () => {
-            const widget = new ThinkingEffortWidget();
-            const context: RenderContext = { data: { thinking_effort: 'auto' } };
-            const item: WidgetItem = { id: '1', type: 'thinking-effort' };
-            const settings = structuredClone(DEFAULT_SETTINGS);
-            settings.powerline.enabled = false;
-
-            const result = widget.getDynamicColors(item, context, settings);
-            expect(result).toEqual({ color: getTrafficLightColor('purple', settings.colorLevel) });
-        });
-
-        it('returns purple background + black text for auto effort (powerline mode)', () => {
-            const widget = new ThinkingEffortWidget();
-            const context: RenderContext = { data: { thinking_effort: 'auto' } };
-            const item: WidgetItem = { id: '1', type: 'thinking-effort' };
-            const settings = structuredClone(DEFAULT_SETTINGS);
-            settings.powerline.enabled = true;
-
-            const result = widget.getDynamicColors(item, context, settings);
-            expect(result).toEqual({
-                backgroundColor: getTrafficLightColor('purple', settings.colorLevel),
-                color: 'black'
-            });
-        });
-
-        it('returns backgroundColor and black for powerline mode (low)', () => {
-            const widget = new ThinkingEffortWidget();
-            const context: RenderContext = { data: { thinking_effort: 'low' } };
-            const item: WidgetItem = { id: '1', type: 'thinking-effort' };
-            const settings = structuredClone(DEFAULT_SETTINGS);
-            settings.powerline.enabled = true;
-
-            const result = widget.getDynamicColors(item, context, settings);
-            expect(result).toEqual({
-                backgroundColor: getTrafficLightColor('green', settings.colorLevel),
-                color: 'black'
+                backgroundColor: 'bgBlack',
+                color: getTrafficLightColor('red', DEFAULT_SETTINGS.colorLevel)
             });
         });
 
@@ -609,7 +570,7 @@ describe('ThinkingEffortWidget', () => {
                 const styles = widget.getDynamicColors({ id: '1', type: 'thinking-effort' }, context, settings);
                 const output = applyColors('MAX', styles?.color, styles?.backgroundColor, styles?.bold, 'ansi256');
 
-                expect(output).toContain('\x1b[48;5;188m');
+                expect(output).toContain('\x1b[48;5;231m');
                 expect(output).toContain('\x1b[38;5;196m');
                 expect(output).toContain('\x1b[1m');
             } finally {
@@ -620,61 +581,31 @@ describe('ThinkingEffortWidget', () => {
 
         for (const enabled of [false, true]) {
             it.each([
-                {
-                    level: 'low',
-                    normal: { color: 'ansi256:34' },
-                    powerline: { color: 'black', backgroundColor: 'ansi256:34' }
-                },
-                {
-                    level: 'medium',
-                    normal: { color: 'ansi256:214' },
-                    powerline: { color: 'black', backgroundColor: 'ansi256:214' }
-                },
-                {
-                    level: 'high',
-                    normal: { color: 'ansi256:196' },
-                    powerline: { color: 'black', backgroundColor: 'ansi256:196' }
-                },
-                {
-                    level: 'xhigh',
-                    normal: { color: 'white', backgroundColor: 'ansi256:196' },
-                    powerline: { color: 'white', backgroundColor: 'ansi256:196' }
-                },
-                {
-                    level: 'max',
-                    normal: { color: 'ansi256:196', backgroundColor: 'bgWhite', bold: true },
-                    powerline: { color: 'ansi256:196', backgroundColor: 'bgWhite', bold: true }
+                ['off', 'OFF', 'brightBlack', 'brightBlack'],
+                ['none', 'NONE', 'brightBlack', 'brightBlack'],
+                ['auto', 'A', 'brightBlack', 'brightBlack'],
+                ['minimal', 'MIN', 'ansi256:153', 'hex:AFD7FF'],
+                ['low', 'L', 'ansi256:34', 'hex:00AF00'],
+                ['medium', 'M', 'ansi256:93', 'hex:8700FF'],
+                ['high', 'H', 'ansi256:214', 'hex:FFAF00'],
+                ['xhigh', 'XH', 'ansi256:196', 'hex:FF0000'],
+                ['max', 'MAX', 'ansi256:196', 'hex:FF0000']
+            ])(`styles %s effort with powerline=${enabled}`, (level, label, ansi, hex) => {
+                const widget = new ThinkingEffortWidget();
+                const context: RenderContext = { data: { effort: { level } } };
+                const item: WidgetItem = { id: '1', type: 'thinking-effort' };
+                for (const colorLevel of [2, 3] as const) {
+                    const settings = {
+                        ...DEFAULT_SETTINGS,
+                        colorLevel,
+                        powerline: { ...DEFAULT_SETTINGS.powerline, enabled }
+                    };
+                    const color = colorLevel === 2 ? ansi : hex;
+                    expect(widget.render(item, context, settings)).toBe(`Eff: ${label}`);
+                    expect(widget.getDynamicColors(item, context, settings)).toEqual(level === 'max'
+                        ? { color, backgroundColor: 'bgBrightWhite', bold: true }
+                        : { color, backgroundColor: 'bgBlack' });
                 }
-            ])(`styles live $level effort with powerline=${enabled}`, ({ level, normal, powerline }) => {
-                const widget = new ThinkingEffortWidget();
-                const context: RenderContext = { data: { effort: { level } } };
-                const settings = {
-                    ...DEFAULT_SETTINGS,
-                    colorLevel: 2 as const,
-                    powerline: { ...DEFAULT_SETTINGS.powerline, enabled }
-                };
-
-                expect(widget.getDynamicColors({ id: '1', type: 'thinking-effort' }, context, settings))
-                    .toEqual(enabled ? powerline : normal);
-            });
-
-            it.each([
-                ['low', { color: 'hex:00AF00' }, { color: 'black', backgroundColor: 'hex:00AF00' }],
-                ['medium', { color: 'hex:FFAF00' }, { color: 'black', backgroundColor: 'hex:FFAF00' }],
-                ['high', { color: 'hex:FF0000' }, { color: 'black', backgroundColor: 'hex:FF0000' }],
-                ['xhigh', { color: 'white', backgroundColor: 'hex:FF0000' }, { color: 'white', backgroundColor: 'hex:FF0000' }],
-                ['max', { color: 'hex:FF0000', backgroundColor: 'bgWhite', bold: true }, { color: 'hex:FF0000', backgroundColor: 'bgWhite', bold: true }]
-            ] as const)(`styles truecolour %s effort with powerline=${enabled}`, (level, normal, powerline) => {
-                const widget = new ThinkingEffortWidget();
-                const context: RenderContext = { data: { effort: { level } } };
-                const settings = {
-                    ...DEFAULT_SETTINGS,
-                    colorLevel: 3 as const,
-                    powerline: { ...DEFAULT_SETTINGS.powerline, enabled }
-                };
-
-                expect(widget.getDynamicColors({ id: '1', type: 'thinking-effort' }, context, settings))
-                    .toEqual(enabled ? powerline : normal);
             });
         }
     });

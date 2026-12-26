@@ -10,7 +10,10 @@ import {
     getModelMultiplier,
     getMultiplierTrafficLight
 } from '../utils/model-multipliers';
-import { getTrafficLightColor } from '../utils/traffic-light';
+import {
+    getCostColors,
+    type CostTier
+} from '../utils/traffic-light';
 
 import { formatRawOrLabeledValue } from './shared/raw-or-labeled';
 
@@ -60,12 +63,14 @@ export class ModelWidget implements Widget {
         const lowerName = modelDisplayName.toLowerCase();
         const modelId = typeof model === 'string' ? model : model?.id;
         const multiplier = modelId ? getModelMultiplier(modelId) : null;
-        let trafficLightLevel: 'green' | 'orange' | 'red';
+        let trafficLightLevel: CostTier;
 
         if (multiplier !== null) {
             trafficLightLevel = getMultiplierTrafficLight(multiplier);
         } else if (lowerName.includes('haiku') || lowerName.includes('luna')) {
-            trafficLightLevel = 'green';
+            trafficLightLevel = 'paleBlue';
+        } else if (lowerName.includes('fable') || lowerName.includes('astra')) {
+            trafficLightLevel = 'burner';
         } else if (lowerName.includes('sonnet') || lowerName.includes('terra')) {
             trafficLightLevel = 'orange';
         } else if (lowerName.includes('opus') || lowerName.includes('sol')) {
@@ -74,16 +79,7 @@ export class ModelWidget implements Widget {
             return null;
         }
 
-        const color = getTrafficLightColor(trafficLightLevel, settings.colorLevel);
-
-        if (settings.powerline.enabled) {
-            return {
-                backgroundColor: color,
-                color: 'black'
-            };
-        }
-
-        return { color };
+        return getCostColors(trafficLightLevel, settings.colorLevel);
     }
 
     supportsRawValue(): boolean { return true; }

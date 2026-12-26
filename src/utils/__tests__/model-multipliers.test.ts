@@ -13,6 +13,10 @@ describe('model multipliers', () => {
     const duringPromotions = new Date('2026-10-06T12:00:00Z');
 
     it.each([
+        ['claude-fable-5.2', 3.2],
+        ['gpt-6.3-astra-fast', 6.4],
+        ['gemini-4-neon', 1.2],
+        ['glm-5.4', 0.56],
         ['claude-fable-5.1', 4],
         ['claude-opus-5-5', 1.6],
         ['claude-opus-5-5-fast', 3.2],
@@ -84,12 +88,15 @@ describe('model multipliers', () => {
 
 describe('multiplier traffic-light thresholds', () => {
     it.each([
-        [0, 'green'],
-        [0.99, 'green'],
+        [0, 'paleBlue'],
+        [0.5, 'green'],
+        [0.8, 'purple'],
+        [0.99, 'purple'],
         [1, 'orange'],
         [1.99, 'orange'],
         [2, 'red'],
-        [12, 'red']
+        [3.2, 'burner'],
+        [12, 'burner']
     ])('maps %s to %s', (multiplier, color) => {
         expect(getMultiplierTrafficLight(multiplier)).toBe(color);
     });
