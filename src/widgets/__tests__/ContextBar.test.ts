@@ -10,6 +10,8 @@ import type { RenderContext } from '../../types';
 import { DEFAULT_SETTINGS } from '../../types/Settings';
 import type { WidgetItem } from '../../types/Widget';
 import { getVisibleText } from '../../utils/ansi';
+// Initialise the registry before a direct widget import can re-enter it.
+import '../../utils/widgets';
 import { ContextBarWidget } from '../ContextBar';
 import { ContextLengthWidget } from '../ContextLength';
 import { ContextWindowWidget } from '../ContextWindow';

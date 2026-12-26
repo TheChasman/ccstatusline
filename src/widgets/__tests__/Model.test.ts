@@ -85,24 +85,29 @@ describe('ModelWidget', () => {
 
     describe('getDynamicColors', () => {
         it.each([
-            ['gpt-6.1-sol', 'GPT-6.1 Sol', 'ansi256:34'],
-            ['gpt-6-sol', 'GPT-6 Sol', 'ansi256:34'],
-            ['gpt-5.6-terra', 'GPT-5.6 Terra', 'ansi256:34'],
-            ['claude-sonnet-5', 'Sonnet 5', 'ansi256:34'],
+            ['gpt-6.1-sol', 'GPT-6.1 Sol', 'ansi256:93'],
+            ['gpt-6-sol', 'GPT-6 Sol', 'ansi256:93'],
+            ['gpt-5.6-terra', 'GPT-5.6 Terra', 'ansi256:93'],
+            ['claude-sonnet-5', 'Sonnet 5', 'ansi256:93'],
             ['claude-opus-5-5', 'Opus 5.5', 'ansi256:214'],
             ['kimi-k3', 'Kimi K3 (Droid Core)', 'ansi256:214'],
             ['gpt-5.4', 'GPT-5.4', 'ansi256:214'],
             ['claude-opus-5', 'Opus 5', 'ansi256:196'],
-            ['claude-opus-5-5-fast', 'Opus 5.5 Fast', 'ansi256:196'],
-            ['gpt-6-astra', 'GPT-6 Astra', 'ansi256:196'],
-            ['gemini-3.1-pro-preview', 'Gemini 3.1 Pro', 'ansi256:34'],
-            ['grok-4.7', 'Grok 4.7', 'ansi256:34']
+            ['claude-haiku-5-5', 'Haiku', 'ansi256:153'],
+            ['glm-5.4', 'GLM', 'ansi256:34'],
+            ['gemini-3.1-pro-preview', 'Gemini 3.1 Pro', 'ansi256:93'],
+            ['grok-4.7', 'Grok 4.7', 'ansi256:93']
         ])('colours %s by multiplier rather than its display name', (id, displayName, color) => {
             const context: RenderContext = { data: { model: { id, display_name: displayName } } };
             const item: WidgetItem = { id: '1', type: 'model' };
             const settings = { ...DEFAULT_SETTINGS, colorLevel: 2 as const };
 
-            expect(widget.getDynamicColors(item, context, settings)).toEqual({ color });
+            expect(widget.getDynamicColors(item, context, settings)).toEqual({ backgroundColor: 'bgBlack', color });
+        });
+
+        it.each(['claude-opus-5-5-fast', 'gpt-6-astra', 'gpt-6.3-astra-fast'])('flags %s as a burner', (model) => {
+            expect(widget.getDynamicColors({ id: '1', type: 'model' }, { data: { model } }, DEFAULT_SETTINGS))
+                .toEqual({ color: 'ansi256:196', backgroundColor: 'bgBrightWhite', bold: true });
         });
 
         it('uses the multiplier when only the model id is available', () => {
@@ -110,7 +115,7 @@ describe('ModelWidget', () => {
             const settings = { ...DEFAULT_SETTINGS, colorLevel: 3 as const };
 
             expect(widget.getDynamicColors({ id: '1', type: 'model' }, context, settings))
-                .toEqual({ color: 'hex:00AF00' });
+                .toEqual({ backgroundColor: 'bgBlack', color: 'hex:8700FF' });
         });
 
         it('uses the multiplier for a model id supplied as a string', () => {
@@ -118,10 +123,10 @@ describe('ModelWidget', () => {
             const settings = { ...DEFAULT_SETTINGS, colorLevel: 2 as const };
 
             expect(widget.getDynamicColors({ id: '1', type: 'model' }, context, settings))
-                .toEqual({ color: 'ansi256:34' });
+                .toEqual({ backgroundColor: 'bgBlack', color: 'ansi256:93' });
         });
 
-        it('uses multiplier colours as the Powerline background', () => {
+        it('keeps the black background in Powerline', () => {
             const context: RenderContext = { data: { model: { id: 'gpt-6.1-sol', display_name: 'GPT-6.1 Sol' } } };
             const settings = {
                 ...DEFAULT_SETTINGS,
@@ -130,7 +135,7 @@ describe('ModelWidget', () => {
             };
 
             expect(widget.getDynamicColors({ id: '1', type: 'model' }, context, settings))
-                .toEqual({ backgroundColor: 'ansi256:34', color: 'black' });
+                .toEqual({ backgroundColor: 'bgBlack', color: 'ansi256:93' });
         });
 
         it('keeps the name rule when an id has no published multiplier', () => {
@@ -138,7 +143,7 @@ describe('ModelWidget', () => {
             const settings = { ...DEFAULT_SETTINGS, colorLevel: 2 as const };
 
             expect(widget.getDynamicColors({ id: '1', type: 'model' }, context, settings))
-                .toEqual({ color: 'ansi256:196' });
+                .toEqual({ backgroundColor: 'bgBlack', color: 'ansi256:196' });
         });
 
         it('does not guess a multiplier for Auto Model', () => {
@@ -147,12 +152,12 @@ describe('ModelWidget', () => {
             expect(widget.getDynamicColors({ id: '1', type: 'model' }, context, DEFAULT_SETTINGS)).toBeNull();
         });
 
-        it('returns green for haiku models', () => {
+        it('returns pale blue for haiku models', () => {
             const context: RenderContext = { data: { model: 'Claude 3.5 Haiku' } };
             const item: WidgetItem = { id: '1', type: 'model' };
 
             const result = widget.getDynamicColors(item, context, DEFAULT_SETTINGS);
-            expect(result).toEqual({ color: getTrafficLightColor('green', DEFAULT_SETTINGS.colorLevel) });
+            expect(result).toEqual({ backgroundColor: 'bgBlack', color: getTrafficLightColor('paleBlue', DEFAULT_SETTINGS.colorLevel) });
         });
 
         it('returns orange for sonnet models', () => {
@@ -160,7 +165,7 @@ describe('ModelWidget', () => {
             const item: WidgetItem = { id: '1', type: 'model' };
 
             const result = widget.getDynamicColors(item, context, DEFAULT_SETTINGS);
-            expect(result).toEqual({ color: getTrafficLightColor('orange', DEFAULT_SETTINGS.colorLevel) });
+            expect(result).toEqual({ backgroundColor: 'bgBlack', color: getTrafficLightColor('orange', DEFAULT_SETTINGS.colorLevel) });
         });
 
         it('returns red for opus models', () => {
@@ -168,15 +173,15 @@ describe('ModelWidget', () => {
             const item: WidgetItem = { id: '1', type: 'model' };
 
             const result = widget.getDynamicColors(item, context, DEFAULT_SETTINGS);
-            expect(result).toEqual({ color: getTrafficLightColor('red', DEFAULT_SETTINGS.colorLevel) });
+            expect(result).toEqual({ backgroundColor: 'bgBlack', color: getTrafficLightColor('red', DEFAULT_SETTINGS.colorLevel) });
         });
 
-        it('returns green for luna models', () => {
+        it('returns pale blue for luna models', () => {
             const context: RenderContext = { data: { model: 'Codex Luna' } };
             const item: WidgetItem = { id: '1', type: 'model' };
 
             const result = widget.getDynamicColors(item, context, DEFAULT_SETTINGS);
-            expect(result).toEqual({ color: getTrafficLightColor('green', DEFAULT_SETTINGS.colorLevel) });
+            expect(result).toEqual({ backgroundColor: 'bgBlack', color: getTrafficLightColor('paleBlue', DEFAULT_SETTINGS.colorLevel) });
         });
 
         it('returns orange for terra models', () => {
@@ -184,7 +189,7 @@ describe('ModelWidget', () => {
             const item: WidgetItem = { id: '1', type: 'model' };
 
             const result = widget.getDynamicColors(item, context, DEFAULT_SETTINGS);
-            expect(result).toEqual({ color: getTrafficLightColor('orange', DEFAULT_SETTINGS.colorLevel) });
+            expect(result).toEqual({ backgroundColor: 'bgBlack', color: getTrafficLightColor('orange', DEFAULT_SETTINGS.colorLevel) });
         });
 
         it('returns red for sol models', () => {
@@ -192,7 +197,7 @@ describe('ModelWidget', () => {
             const item: WidgetItem = { id: '1', type: 'model' };
 
             const result = widget.getDynamicColors(item, context, DEFAULT_SETTINGS);
-            expect(result).toEqual({ color: getTrafficLightColor('red', DEFAULT_SETTINGS.colorLevel) });
+            expect(result).toEqual({ backgroundColor: 'bgBlack', color: getTrafficLightColor('red', DEFAULT_SETTINGS.colorLevel) });
         });
 
         it('returns null for unknown models', () => {
@@ -216,7 +221,7 @@ describe('ModelWidget', () => {
             const item: WidgetItem = { id: '1', type: 'model' };
 
             const result = widget.getDynamicColors(item, context, DEFAULT_SETTINGS);
-            expect(result).toEqual({ color: getTrafficLightColor('orange', DEFAULT_SETTINGS.colorLevel) });
+            expect(result).toEqual({ backgroundColor: 'bgBlack', color: getTrafficLightColor('orange', DEFAULT_SETTINGS.colorLevel) });
         });
 
         it('returns backgroundColor and color for powerline mode', () => {
@@ -226,8 +231,8 @@ describe('ModelWidget', () => {
 
             const result = widget.getDynamicColors(item, context, settings);
             expect(result).toEqual({
-                backgroundColor: getTrafficLightColor('orange', settings.colorLevel),
-                color: 'black'
+                color: getTrafficLightColor('orange', settings.colorLevel),
+                backgroundColor: 'bgBlack'
             });
         });
 
@@ -236,7 +241,7 @@ describe('ModelWidget', () => {
             const item: WidgetItem = { id: '1', type: 'model' };
 
             const result = widget.getDynamicColors(item, context, DEFAULT_SETTINGS);
-            expect(result).toEqual({ color: getTrafficLightColor('orange', DEFAULT_SETTINGS.colorLevel) });
+            expect(result).toEqual({ backgroundColor: 'bgBlack', color: getTrafficLightColor('orange', DEFAULT_SETTINGS.colorLevel) });
         });
 
         it('returns null for model object without identifiable data', () => {

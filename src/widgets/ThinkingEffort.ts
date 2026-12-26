@@ -20,8 +20,8 @@ import {
 } from '../utils/jsonl';
 import { KNOWN_THINKING_EFFORTS } from '../utils/jsonl-metadata';
 import {
-    getTrafficLightColor,
-    type TrafficLightColor
+    getCostColors,
+    type CostTier
 } from '../utils/traffic-light';
 
 import { makeModifierText } from './shared/editor-display';
@@ -50,6 +50,9 @@ function resolveThinkingEffortFromStatusJson(context: RenderContext): ResolvedTh
     }
 
     const model = context.data?.model;
+    if (typeof context.data?.thinking_effort === 'string') {
+        return normalizeThinkingEffort(context.data.thinking_effort);
+    }
     return model && typeof model !== 'string'
         ? normalizeThinkingEffort(model.reasoning_effort)
         : undefined;
@@ -82,6 +85,9 @@ function resolveThinkingEffort(context: RenderContext): ResolvedThinkingEffort |
 }
 
 const EFFORT_ABBREVIATIONS: Readonly<Record<string, string | undefined>> = {
+    off: 'OFF',
+    none: 'NONE',
+    minimal: 'MIN',
     low: 'L',
     medium: 'M',
     high: 'H',
@@ -117,7 +123,7 @@ function isAutoModel(context: RenderContext): boolean {
 
 export class ThinkingEffortWidget implements Widget {
     getDefaultColor(): string { return THINKING_EFFORT_DEFAULT_COLOR; }
-    getDescription(): string { return 'Displays the current thinking effort level abbreviated as L, M, H, XH, MAX or A (low, medium, high, xhigh, max, auto), or D when no effort is set.\nClaude Code reports Ultracode as xhigh in status line data; Ultracode is not exposed as a separate effort level.\nUnknown levels are shown with a trailing "?" (e.g. "super-max?").\nMay be incorrect when multiple Claude Code sessions are running due to current Claude Code limitations.'; }
+    getDescription(): string { return 'Displays the current thinking effort level abbreviated as OFF, NONE, MIN, L, M, H, XH, MAX or A (off, none, minimal, low, medium, high, xhigh, max, auto), or D when no effort is set.\nClaude Code reports Ultracode as xhigh in status line data; Ultracode is not exposed as a separate effort level.\nUnknown levels are shown with a trailing "?" (e.g. "super-max?").\nMay be incorrect when multiple Claude Code sessions are running due to current Claude Code limitations.'; }
     getDisplayName(): string { return 'Thinking Effort'; }
     getCategory(): string { return 'Core'; }
     getLabelPrefix(): string { return THINKING_EFFORT_LABEL; }
@@ -164,67 +170,24 @@ export class ThinkingEffortWidget implements Widget {
             return { color: 'brightBlack' };
         }
 
-        let resolved: ResolvedThinkingEffort | null;
-
-        if (context.data?.thinking_effort) {
-            const normalized = normalizeThinkingEffort(context.data.thinking_effort as string);
-            resolved = normalized ?? resolveThinkingEffort(context);
-        } else {
-            resolved = resolveThinkingEffort(context);
-        }
-
-        if (!resolved) {
+        const resolved = resolveThinkingEffort(context);
+        if (!resolved?.known) {
             return null;
         }
 
-        const effortLevel = resolved.value;
-
-        if (effortLevel === 'max') {
-            return {
-                backgroundColor: 'bgWhite',
-                color: getTrafficLightColor('red', settings.colorLevel),
-                bold: true
-            };
-        }
-
-        if (effortLevel === 'xhigh') {
-            return {
-                backgroundColor: getTrafficLightColor('red', settings.colorLevel),
-                color: 'white'
-            };
-        }
-
-        if (effortLevel === 'auto') {
-            if (settings.powerline.enabled) {
-                return {
-                    backgroundColor: getTrafficLightColor('purple', settings.colorLevel),
-                    color: 'black'
-                };
-            }
-            return { color: getTrafficLightColor('purple', settings.colorLevel) };
-        }
-
-        const trafficMap: Readonly<Record<string, TrafficLightColor | undefined>> = {
+        const tiers: Record<string, CostTier> = {
+            off: 'neutral',
+            none: 'neutral',
+            auto: 'neutral',
+            minimal: 'paleBlue',
             low: 'green',
-            medium: 'orange',
-            high: 'red'
+            medium: 'purple',
+            high: 'orange',
+            xhigh: 'red',
+            max: 'burner'
         };
-
-        const mappedColor = trafficMap[effortLevel];
-        if (!mappedColor) {
-            return null;
-        }
-
-        const color = getTrafficLightColor(mappedColor, settings.colorLevel);
-
-        if (settings.powerline.enabled) {
-            return {
-                backgroundColor: color,
-                color: 'black'
-            };
-        }
-
-        return { color };
+        const tier = tiers[resolved.value];
+        return tier ? getCostColors(tier, settings.colorLevel) : null;
     }
 
     getCustomKeybinds(): CustomKeybind[] {

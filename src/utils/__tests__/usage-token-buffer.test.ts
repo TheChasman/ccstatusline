@@ -15,6 +15,7 @@ import { getUsageToken } from '../usage-fetch';
 vi.mock('node:child_process', () => ({
     execSync: vi.fn(),
     execFileSync: vi.fn(),
+    spawn: vi.fn(),
     spawnSync: vi.fn()
 }));
 

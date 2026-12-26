@@ -15,6 +15,8 @@ import type {
     WidgetItem
 } from '../../types';
 import { DEFAULT_SETTINGS } from '../../types/Settings';
+// Initialise the registry before a direct widget import can re-enter it.
+import '../../utils/widgets';
 import { ClaudeAccountEmailWidget } from '../ClaudeAccountEmail';
 
 const ORIGINAL_HOME = process.env.HOME;
