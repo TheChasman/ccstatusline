@@ -3,7 +3,9 @@ import * as fs from 'node:fs';
 import { homedir } from 'node:os';
 import {
     dirname,
-    join
+    join,
+    normalize,
+    sep
 } from 'node:path';
 
 import { withCacheLock } from './cache-lock';
@@ -124,4 +126,30 @@ export function getDroidModelEffortLevels(modelId: string, deps?: DroidEffortDep
     } catch {
         return undefined;
     }
+}
+
+export function isDroidTranscript(transcriptPath: string | undefined): boolean {
+    return !!transcriptPath && (sep + normalize(transcriptPath)).includes(sep + '.factory' + sep + 'sessions' + sep);
+}
+
+export function getDroidSessionReasoningEffort(
+    transcriptPath: string | undefined,
+    modelId: string | undefined
+): string | undefined {
+    if (!modelId || !transcriptPath?.endsWith('.jsonl') || !isDroidTranscript(transcriptPath)) {
+        return undefined;
+    }
+    try {
+        const sibling = transcriptPath.replace(/\.jsonl$/, '.settings.json');
+        const session = JSON.parse(fs.readFileSync(sibling, 'utf8')) as {
+            model?: unknown;
+            reasoningEffort?: unknown;
+        } | null;
+        if (session?.model === modelId && typeof session.reasoningEffort === 'string') {
+            return session.reasoningEffort;
+        }
+    } catch {
+        // The session file can be absent or mid-write.
+    }
+    return undefined;
 }

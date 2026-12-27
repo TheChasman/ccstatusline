@@ -9,7 +9,11 @@ import {
     vi
 } from 'vitest';
 
-import { getDroidModelEffortLevels } from '../droid-efforts';
+import {
+    getDroidModelEffortLevels,
+    getDroidSessionReasoningEffort,
+    isDroidTranscript
+} from '../droid-efforts';
 
 const help = `Available Models:
   kimi-k3                   Kimi K3
@@ -82,4 +86,27 @@ it('keeps valid owner entries while replacing corrupt entries', () => {
 it.each(['', '.tmp'])('returns undefined when a directory blocks cache I/O at model-efforts.json%s', (suffix) => {
     fs.mkdirSync(cachePath + suffix);
     expect(getDroidModelEffortLevels('kimi-k3', { cachePath, probe: () => help })).toBeUndefined();
+});
+
+it('reads only matching Factory session settings and tolerates missing or malformed files', () => {
+    const project = join(dir, '.factory', 'sessions', 'project');
+    fs.mkdirSync(project, { recursive: true });
+    const transcript = join(project, 'session.jsonl');
+    const settings = join(project, 'session.settings.json');
+    const model = 'kimi-k3.1-pro';
+    fs.writeFileSync(transcript, '');
+    expect(isDroidTranscript(transcript)).toBe(true);
+    expect(getDroidSessionReasoningEffort(transcript, model)).toBeUndefined();
+    fs.writeFileSync(settings, '{');
+    expect(getDroidSessionReasoningEffort(transcript, model)).toBeUndefined();
+    fs.writeFileSync(settings, JSON.stringify({ model, reasoningEffort: 'high' }));
+    expect(getDroidSessionReasoningEffort(transcript, model)).toBe('high');
+    expect(getDroidSessionReasoningEffort(transcript, 'other')).toBeUndefined();
+
+    const outside = join(dir, '.factory', 'sessions-old');
+    fs.mkdirSync(outside);
+    fs.copyFileSync(settings, join(outside, 'session.settings.json'));
+    const other = join(outside, 'session.jsonl');
+    expect(isDroidTranscript(other)).toBe(false);
+    expect(getDroidSessionReasoningEffort(other, model)).toBeUndefined();
 });

@@ -127,6 +127,69 @@ describe('ThinkingEffortWidget', () => {
         fs.rmSync(tempDir, { recursive: true, force: true });
     });
 
+    describe('Factory sessions', () => {
+        const id = 'kimi-k3.1-pro';
+        let transcriptPath: string;
+
+        beforeEach(() => {
+            const project = path.join(tempDir, '.factory', 'sessions', 'project');
+            fs.mkdirSync(project, { recursive: true });
+            transcriptPath = path.join(project, 'session.jsonl');
+            fs.writeFileSync(transcriptPath, '');
+        });
+
+        it('uses live effort before session settings and matching settings before the transcript', () => {
+            const sibling = path.join(path.dirname(transcriptPath), 'session.settings.json');
+            fs.writeFileSync(sibling, JSON.stringify({ model: id, reasoningEffort: 'high' }));
+            const options = {
+                transcriptPath,
+                statusData: { model: { id, reasoning_effort: '' } },
+                settingsValue: { effortLevel: 'medium' }
+            };
+            expect(render(options)).toBe('Eff: H');
+            expect(render({ ...options, statusData: { model: { id, reasoning_effort: 'low' } } })).toBe('Eff: L');
+            const transcriptThinkingEffort = { value: 'max', known: true } as const;
+            expect(render({ ...options, transcriptThinkingEffort })).toBe('Eff: H');
+
+            fs.writeFileSync(sibling, JSON.stringify({ model: 'other', reasoningEffort: 'high' }));
+            expect(render(options)).toBe('Eff: D');
+            expect(render({ ...options, transcriptThinkingEffort })).toBe('Eff: MAX');
+        });
+
+        const green = { color: 'ansi256:34', backgroundColor: 'bgBlack' };
+        const purple = { color: 'ansi256:93', backgroundColor: 'bgBlack' };
+        const amber = { color: 'ansi256:214', backgroundColor: 'bgBlack' };
+        const red = { color: 'ansi256:196', backgroundColor: 'bgBlack' };
+        const burner = { color: 'ansi256:196', backgroundColor: 'bgBrightWhite', bold: true };
+        const blue = { color: 'ansi256:153', backgroundColor: 'bgBlack' };
+        const grey = { color: 'brightBlack', backgroundColor: 'bgBlack' };
+
+        it.each([
+            [['high'], [red]],
+            [['medium', 'high'], [green, red]],
+            [['low', 'high', 'max'], [green, amber, red]],
+            [['low', 'medium', 'high', 'max'], [green, purple, amber, red]],
+            [['low', 'medium', 'high', 'xhigh', 'max'], [green, purple, amber, red, burner]],
+            [['minimal', 'low', 'medium', 'high', 'xhigh', 'max'], [blue, green, purple, amber, red, burner]],
+            [['off', 'none', 'auto', 'high'], [grey, grey, grey, red]],
+            [['low', 'high'], [burner], ['max']]
+        ] as const)('uses provider order for %j and canonical colours for missing levels', (efforts, expected, levels?: readonly string[]) => {
+            vi.spyOn(os, 'homedir').mockReturnValue(tempDir);
+            const config = path.join(tempDir, '.config', 'ccstatusline');
+            fs.mkdirSync(config, { recursive: true });
+            fs.writeFileSync(path.join(config, 'model-efforts.json'), JSON.stringify({
+                version: 1,
+                entries: { [id]: { efforts, source: 'owner' } }
+            }));
+            const widget = new ThinkingEffortWidget();
+            expect((levels ?? efforts).map(level => widget.getDynamicColors(
+                { id: '1', type: 'thinking-effort' },
+                { data: { transcript_path: transcriptPath, model: { id, reasoning_effort: level } } },
+                DEFAULT_SETTINGS
+            ))).toEqual(expected);
+        });
+    });
+
     describe('metadata', () => {
         it('has correct display name', () => {
             const widget = new ThinkingEffortWidget();

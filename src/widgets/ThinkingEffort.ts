@@ -13,6 +13,11 @@ import type {
 } from '../types/Widget';
 import { loadClaudeSettingsSync } from '../utils/claude-settings';
 import {
+    getDroidModelEffortLevels,
+    getDroidSessionReasoningEffort,
+    isDroidTranscript
+} from '../utils/droid-efforts';
+import {
     getTranscriptThinkingEffort,
     normalizeThinkingEffort,
     type ResolvedThinkingEffort,
@@ -69,20 +74,40 @@ function resolveThinkingEffortFromSettings(): ResolvedThinkingEffort | undefined
     return undefined;
 }
 
+function getModelId(context: RenderContext): string | undefined {
+    const model = context.data?.model;
+    return typeof model === 'string' ? model : model?.id;
+}
+
 function resolveThinkingEffort(context: RenderContext): ResolvedThinkingEffort | null {
     const statusEffort = resolveThinkingEffortFromStatusJson(context);
     if (statusEffort !== undefined) {
         return statusEffort;
     }
 
+    const transcriptPath = context.data?.transcript_path;
+    const sessionEffort = normalizeThinkingEffort(getDroidSessionReasoningEffort(transcriptPath, getModelId(context)));
+    if (sessionEffort) {
+        return sessionEffort;
+    }
+
     const transcriptEffort = context.transcriptThinkingEffort === undefined
-        ? getTranscriptThinkingEffort(context.data?.transcript_path)
+        ? getTranscriptThinkingEffort(transcriptPath)
         : context.transcriptThinkingEffort ?? undefined;
 
     return transcriptEffort
-        ?? resolveThinkingEffortFromSettings()
+        ?? (isDroidTranscript(transcriptPath) ? null : resolveThinkingEffortFromSettings())
         ?? null;
 }
+
+const EFFORT_RAMPS: Record<number, readonly CostTier[]> = {
+    1: ['red'],
+    2: ['green', 'red'],
+    3: ['green', 'orange', 'red'],
+    4: ['green', 'purple', 'orange', 'red'],
+    5: ['green', 'purple', 'orange', 'red', 'burner'],
+    6: ['paleBlue', 'green', 'purple', 'orange', 'red', 'burner']
+};
 
 const EFFORT_ABBREVIATIONS: Readonly<Record<string, string | undefined>> = {
     off: 'OFF',
@@ -186,7 +211,14 @@ export class ThinkingEffortWidget implements Widget {
             xhigh: 'red',
             max: 'burner'
         };
-        const tier = tiers[resolved.value];
+        const modelId = getModelId(context);
+        let tier = tiers[resolved.value];
+        if (tier !== 'neutral' && modelId && isDroidTranscript(context.data?.transcript_path)) {
+            const active = getDroidModelEffortLevels(modelId)?.filter(level => tiers[level] !== 'neutral');
+            if (active) {
+                tier = EFFORT_RAMPS[active.length]?.[active.indexOf(resolved.value)] ?? tier;
+            }
+        }
         return tier ? getCostColors(tier, settings.colorLevel) : null;
     }
 
