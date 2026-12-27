@@ -53,6 +53,20 @@ function readEntries(path: string): Map<string, Entry> {
     return entries;
 }
 
+function preserveMalformedCache(path: string): void {
+    try {
+        JSON.parse(fs.readFileSync(path, 'utf8'));
+    } catch (error) {
+        if (error instanceof SyntaxError) {
+            try {
+                fs.copyFileSync(path, `${path}.malformed.bak`);
+            } catch {
+                // Cache recovery remains best effort.
+            }
+        }
+    }
+}
+
 function parseLevels(help: string, modelId: string): string[] | null {
     let section = '';
     let name: string | undefined;
@@ -62,7 +76,7 @@ function parseLevels(help: string, modelId: string): string[] | null {
         } else if (section === 'Available Models:') {
             const model = /^\s+(\S+)\s+(.+)$/.exec(line);
             if (model?.[1] === modelId) {
-                name = model[2]?.trim();
+                name = model[2]?.trim().replace(/\s+\(default\)$/, '');
             }
         } else if (section === 'Model details:' && name) {
             const detail = /^\s+- (.+?): supports reasoning: \w+; supported: \[([^\]]*)\]/.exec(line);
@@ -84,6 +98,7 @@ function probeHelp(): string {
 }
 
 export function getDroidModelEffortLevels(modelId: string, deps?: DroidEffortDeps): readonly string[] | undefined {
+    let efforts: string[] | null = null;
     try {
         const cachePath = deps?.cachePath ?? join(homedir(), '.config', 'ccstatusline', 'model-efforts.json');
         const cached = readEntries(cachePath).get(modelId);
@@ -91,29 +106,32 @@ export function getDroidModelEffortLevels(modelId: string, deps?: DroidEffortDep
             return cached.efforts ?? undefined;
         }
 
+        fs.mkdirSync(dirname(cachePath), { recursive: true });
+        fs.accessSync(dirname(cachePath), fs.constants.W_OK);
+
         // The probe can outlast the lock's stale threshold. Recheck before merging.
-        let efforts: string[] | null = null;
         try {
             efforts = parseLevels((deps?.probe ?? probeHelp)(), modelId);
         } catch {
             // Remember a failed probe too.
         }
 
-        fs.mkdirSync(dirname(cachePath), { recursive: true });
+        const discovered = efforts ?? undefined;
         let result: string[] | undefined;
         withCacheLock(cachePath, () => {
+            preserveMalformedCache(cachePath);
             const entries = readEntries(cachePath);
             const existing = entries.get(modelId);
             if (existing) {
                 result = existing.efforts ?? undefined;
                 return;
             }
-            entries.set(modelId, { efforts, source: 'droid-help' });
+            entries.set(modelId, { efforts: discovered ?? null, source: 'droid-help' });
             const temp = cachePath + '.tmp';
             try {
                 fs.writeFileSync(temp, JSON.stringify({ version: 1, entries: Object.fromEntries(entries) }));
                 fs.renameSync(temp, cachePath);
-                result = efforts ?? undefined;
+                result = discovered;
             } finally {
                 try {
                     fs.unlinkSync(temp);
@@ -122,9 +140,9 @@ export function getDroidModelEffortLevels(modelId: string, deps?: DroidEffortDep
                 }
             }
         });
-        return result;
+        return result ?? discovered;
     } catch {
-        return undefined;
+        return efforts ?? undefined;
     }
 }
 

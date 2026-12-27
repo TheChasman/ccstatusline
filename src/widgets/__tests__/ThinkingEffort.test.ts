@@ -1,4 +1,5 @@
 import chalk from 'chalk';
+import * as childProcess from 'node:child_process';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -187,6 +188,18 @@ describe('ThinkingEffortWidget', () => {
                 { data: { transcript_path: transcriptPath, model: { id, reasoning_effort: level } } },
                 DEFAULT_SETTINGS
             ))).toEqual(expected);
+        });
+
+        it('does not probe Droid profiles for a non-Factory transcript', () => {
+            vi.spyOn(os, 'homedir').mockReturnValue(tempDir);
+            const probe = vi.spyOn(childProcess, 'execFileSync').mockReturnValue('');
+            const widget = new ThinkingEffortWidget();
+            expect(widget.getDynamicColors(
+                { id: '1', type: 'thinking-effort' },
+                { data: { transcript_path: path.join(tempDir, 'claude.jsonl'), model: { id, reasoning_effort: 'high' } } },
+                DEFAULT_SETTINGS
+            )).toEqual(amber);
+            expect(probe).not.toHaveBeenCalled();
         });
     });
 

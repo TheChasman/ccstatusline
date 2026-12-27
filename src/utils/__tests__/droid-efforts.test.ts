@@ -1,5 +1,6 @@
+import * as childProcess from 'node:child_process';
 import * as fs from 'node:fs';
-import { tmpdir } from 'node:os';
+import * as os from 'node:os';
 import { join } from 'node:path';
 import {
     afterEach,
@@ -18,20 +19,23 @@ import {
 const help = `Available Models:
   kimi-k3                   Kimi K3
   gemini-3.1-pro-preview    Gemini 3.1 Pro
+  claude-opus-5-5           Opus 5.5 (default)
 
 Model details:
   - Gemini 3.1 Pro: supports reasoning: Yes; supported: [low, medium, high]; default: high
+  - Opus 5.5: supports reasoning: Yes; supported: [low, medium, high, xhigh, max]; default: medium
   - Kimi K3: supports reasoning: Yes; supported: [off, low, high, max]; default: low`;
 
 let dir: string;
 let cachePath: string;
 
 beforeEach(() => {
-    dir = fs.mkdtempSync(join(tmpdir(), 'droid-efforts-'));
+    dir = fs.mkdtempSync(join(os.tmpdir(), 'droid-efforts-'));
     cachePath = join(dir, 'model-efforts.json');
 });
 
 afterEach(() => {
+    vi.restoreAllMocks();
     fs.rmSync(dir, { recursive: true, force: true });
 });
 
@@ -47,6 +51,11 @@ it('joins by display name and persists provider order without probing again on a
     expect(getDroidModelEffortLevels('kimi-k3', deps)).toEqual(kimi);
     expect(probe).toHaveBeenCalledTimes(1);
     expect(getDroidModelEffortLevels('gemini-3.1-pro-preview', deps)).toEqual(['low', 'medium', 'high']);
+});
+
+it('joins the default model when its catalogue name has a marker', () => {
+    expect(getDroidModelEffortLevels('claude-opus-5-5', { cachePath, probe: () => help }))
+        .toEqual(['low', 'medium', 'high', 'xhigh', 'max']);
 });
 
 it.each([
@@ -65,9 +74,10 @@ it.each([
     expect(probe).toHaveBeenCalledTimes(1);
 });
 
-it('recovers from malformed JSON', () => {
+it('preserves malformed JSON before recovering the cache', () => {
     fs.writeFileSync(cachePath, '{');
     expect(getDroidModelEffortLevels('kimi-k3', { cachePath, probe: () => help })).toEqual(['off', 'low', 'high', 'max']);
+    expect(fs.readFileSync(`${cachePath}.malformed.bak`, 'utf8')).toBe('{');
 });
 
 it('keeps valid owner entries while replacing corrupt entries', () => {
@@ -83,9 +93,39 @@ it('keeps valid owner entries while replacing corrupt entries', () => {
     expect(getDroidModelEffortLevels('saved', deps)).toEqual(['low', 'max']);
 });
 
-it.each(['', '.tmp'])('returns undefined when a directory blocks cache I/O at model-efforts.json%s', (suffix) => {
-    fs.mkdirSync(cachePath + suffix);
-    expect(getDroidModelEffortLevels('kimi-k3', { cachePath, probe: () => help })).toBeUndefined();
+it('returns undefined without probing when the cache path is blocked', () => {
+    fs.mkdirSync(cachePath);
+    const probe = vi.fn(() => help);
+    expect(getDroidModelEffortLevels('kimi-k3', { cachePath, probe })).toBeUndefined();
+    expect(probe).not.toHaveBeenCalled();
+});
+
+it('returns discovered levels when the cache write is blocked', () => {
+    fs.mkdirSync(`${cachePath}.tmp`);
+    expect(getDroidModelEffortLevels('kimi-k3', { cachePath, probe: () => help }))
+        .toEqual(['off', 'low', 'high', 'max']);
+});
+
+it('does not probe when the cache is not writable', () => {
+    fs.chmodSync(dir, 0o555);
+    const probe = vi.fn(() => help);
+    try {
+        expect(getDroidModelEffortLevels('kimi-k3', { cachePath, probe })).toBeUndefined();
+        expect(probe).not.toHaveBeenCalled();
+    } finally {
+        fs.chmodSync(dir, 0o755);
+    }
+});
+
+it('uses the bounded local help command for the default probe', () => {
+    vi.spyOn(os, 'homedir').mockReturnValue(dir);
+    const probe = vi.spyOn(childProcess, 'execFileSync').mockReturnValue(help);
+    expect(getDroidModelEffortLevels('kimi-k3')).toEqual(['off', 'low', 'high', 'max']);
+    expect(probe).toHaveBeenCalledWith('droid', ['exec', '--help'], {
+        encoding: 'utf8',
+        timeout: 5000,
+        stdio: ['ignore', 'pipe', 'ignore']
+    });
 });
 
 it('reads only matching Factory session settings and tolerates missing or malformed files', () => {
