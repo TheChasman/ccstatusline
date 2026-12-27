@@ -57,6 +57,7 @@ With `CCSTATUSLINE_DEV_RELOAD=1`, Ctrl+R restarts the interactive process with i
 
 - `~/.config/ccstatusline/settings.json` - ccstatusline UI/render settings
 - `~/.config/ccstatusline/model-efforts.json` - per-Factory-model ordered effort profiles and remembered unsuccessful first-use probes; hidden models can have owner-supplied profiles
+- `~/.config/ccstatusline/model-efforts.json.malformed.bak` - best-effort copy of malformed or structurally invalid effort cache data before recovery replaces it
 - `~/.claude/settings.json` - Claude Code settings (`statusLine` command object)
 - `~/.cache/ccstatusline/block-cache-*.json` - block timer cache, including one-minute no-active-block results (keyed by Claude config directory hash)
 - `~/.cache/ccstatusline/git-cache/git-*.json` - persistent git widget command cache

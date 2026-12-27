@@ -74,10 +74,13 @@ it.each([
     expect(probe).toHaveBeenCalledTimes(1);
 });
 
-it('preserves malformed JSON before recovering the cache', () => {
-    fs.writeFileSync(cachePath, '{');
+it.each([
+    ['malformed JSON', '{'],
+    ['a structurally invalid cache', JSON.stringify({ version: 2, entries: {} })]
+])('preserves %s before recovering the cache', (_label, contents) => {
+    fs.writeFileSync(cachePath, contents);
     expect(getDroidModelEffortLevels('kimi-k3', { cachePath, probe: () => help })).toEqual(['off', 'low', 'high', 'max']);
-    expect(fs.readFileSync(`${cachePath}.malformed.bak`, 'utf8')).toBe('{');
+    expect(fs.readFileSync(`${cachePath}.malformed.bak`, 'utf8')).toBe(contents);
 });
 
 it('keeps valid owner entries while replacing corrupt entries', () => {
@@ -100,10 +103,11 @@ it('returns undefined without probing when the cache path is blocked', () => {
     expect(probe).not.toHaveBeenCalled();
 });
 
-it('returns discovered levels when the cache write is blocked', () => {
+it('does not probe when the temporary cache path is blocked', () => {
     fs.mkdirSync(`${cachePath}.tmp`);
-    expect(getDroidModelEffortLevels('kimi-k3', { cachePath, probe: () => help }))
-        .toEqual(['off', 'low', 'high', 'max']);
+    const probe = vi.fn(() => help);
+    expect(getDroidModelEffortLevels('kimi-k3', { cachePath, probe })).toBeUndefined();
+    expect(probe).not.toHaveBeenCalled();
 });
 
 it('does not probe when the cache is not writable', () => {

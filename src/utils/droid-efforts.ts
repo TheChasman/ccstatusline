@@ -25,23 +25,34 @@ interface RawEntry {
     source?: unknown;
 }
 
+interface Cache {
+    version?: unknown;
+    entries?: Record<string, RawEntry | null>;
+}
+
 function validLevels(value: unknown): value is string[] {
     return Array.isArray(value) && value.length > 0
         && value.every(level => typeof level === 'string' && level.trim().length > 0);
 }
 
+function validEntry(entry: RawEntry | null): entry is Entry {
+    return !!entry && (entry.source === 'owner' || entry.source === 'droid-help')
+        && (entry.efforts === null || validLevels(entry.efforts));
+}
+
+function validCache(cache: Cache | null): boolean {
+    return cache?.version === 1 && !!cache.entries && typeof cache.entries === 'object'
+        && !Array.isArray(cache.entries) && Object.values(cache.entries).every(validEntry);
+}
+
 function readEntries(path: string): Map<string, Entry> {
     const entries = new Map<string, Entry>();
     try {
-        const cache = JSON.parse(fs.readFileSync(path, 'utf8')) as {
-            version?: unknown;
-            entries?: Record<string, RawEntry | null>;
-        } | null;
+        const cache = JSON.parse(fs.readFileSync(path, 'utf8')) as Cache | null;
         if (cache?.version === 1 && cache.entries && !Array.isArray(cache.entries)) {
             for (const [id, entry] of Object.entries(cache.entries)) {
-                if (entry && (entry.source === 'owner' || entry.source === 'droid-help')
-                    && (entry.efforts === null || validLevels(entry.efforts))) {
-                    entries.set(id, { efforts: entry.efforts, source: entry.source });
+                if (validEntry(entry)) {
+                    entries.set(id, entry);
                 }
             }
         }
@@ -55,15 +66,19 @@ function readEntries(path: string): Map<string, Entry> {
 
 function preserveMalformedCache(path: string): void {
     try {
-        JSON.parse(fs.readFileSync(path, 'utf8'));
-    } catch (error) {
-        if (error instanceof SyntaxError) {
-            try {
-                fs.copyFileSync(path, `${path}.malformed.bak`);
-            } catch {
-                // Cache recovery remains best effort.
-            }
+        const cache = JSON.parse(fs.readFileSync(path, 'utf8')) as Cache | null;
+        if (validCache(cache)) {
+            return;
         }
+    } catch (error) {
+        if (!(error instanceof SyntaxError)) {
+            return;
+        }
+    }
+    try {
+        fs.copyFileSync(path, `${path}.malformed.bak`);
+    } catch {
+        // Cache recovery remains best effort.
     }
 }
 
@@ -108,6 +123,21 @@ export function getDroidModelEffortLevels(modelId: string, deps?: DroidEffortDep
 
         fs.mkdirSync(dirname(cachePath), { recursive: true });
         fs.accessSync(dirname(cachePath), fs.constants.W_OK);
+        const writeTest = `${cachePath}.${process.pid}.write-test`;
+        try {
+            if (fs.existsSync(`${cachePath}.tmp`) && !fs.statSync(`${cachePath}.tmp`).isFile()) {
+                return undefined;
+            }
+            fs.writeFileSync(writeTest, '', { flag: 'wx' });
+        } catch {
+            return undefined;
+        } finally {
+            try {
+                fs.unlinkSync(writeTest);
+            } catch {
+                // No preflight file remains.
+            }
+        }
 
         // The probe can outlast the lock's stale threshold. Recheck before merging.
         try {
