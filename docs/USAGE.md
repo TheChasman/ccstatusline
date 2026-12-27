@@ -34,6 +34,19 @@ ccstatusline --version
 - **Fast Mode** - Show whether Claude Code's fast mode is on, from the status line's `fast_mode` field. It can render as icon plus text (`⚡ on` / `⚡ off`, the default), an icon with a state dot, plain text, or `fast on/off`, with optional Nerd Font lightning icons. It can hide while fast mode is off, and shows nothing on Claude Code versions that don't report fast mode.
 - **Sandbox Status** - Show the effective `sandbox.enabled` value from Claude Code's layered project and user settings. It can render as a glyph, `SB: ON/OFF`, or `Sandbox: ON/OFF`, with optional Nerd Font lock icons. The value is refreshed after `/sandbox` changes, but is best effort when managed or CLI settings override files or sandbox initialization fails.
 - **Thinking Effort** / **Vim Mode** / **Skills** - Show Claude thinking effort, the current vim editing mode, and skill activity from hook data. Thinking Effort reads live status JSON first, then `/model` or `/effort` transcript output, then settings fallback; both normal and Powerline output use grey for OFF, NONE and A (auto), pale blue for MIN (minimal), green for L (low), purple for M (medium), amber for H (high) and red for XH (xhigh), all on black. MAX is bold red on white. Missing effort shows D, unknown values carry a trailing question mark and Auto Model shows a grey dash. Thinking Effort can also wrap its output in brackets and optionally color known levels individually; both options are off by default.
+
+  For an identified Factory session, an empty payload effort falls back to `reasoningEffort` in the session's sibling settings file when its model matches, never to Claude's unrelated effort setting. On first use for each Factory model, the widget reads the ordered supported efforts from local `droid exec --help` and stores either that profile or the unsuccessful probe in `~/.config/ccstatusline/model-efforts.json`; cached entries prevent repeated probes. Hidden models can have owner-supplied profiles in the same file. A known profile colours its active levels by provider order, while OFF, NONE and Auto stay grey and unknown levels retain their canonical colours:
+
+  | Active levels | Colours in provider order |
+  | --- | --- |
+  | 1 | Red |
+  | 2 | Green, red |
+  | 3 | Green, amber, red |
+  | 4 | Green, purple, amber, red |
+  | 5 | Green, purple, amber, red, bold red on white |
+  | 6 | Pale blue, green, purple, amber, red, bold red on white |
+
+  Thus an owner-seeded Kimi K3.1 Pro profile of Low, High and Max renders those levels green, amber and red on black. Model names and their cost colours, including purple-on-black Core models, are unchanged.
 - **Session Clock** / **Session Cost** / **Session Cost Rate** - Show elapsed session time, the current session cost in USD, and that cost per hour (`Rate: $5.00/hr`). Session Cost Rate divides by the time Claude spent working (API time) by default, or by the whole session with clock time on, and shows nothing until a full minute of that time has passed.
 
 ### Git
